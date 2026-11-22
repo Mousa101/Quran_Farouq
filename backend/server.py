@@ -1651,7 +1651,7 @@ DB_INDEXES = {
     "announcements": [[("id", 1)]],
     "meetings": [[("id", 1)], [("date", -1)]],
     "meeting_items": [[("id", 1)], [("meeting_id", 1)], [("task_id", 1)]],
-    "admin_tasks": [[("id", 1)], [("assignee_id", 1), ("status", 1)], [("meeting_id", 1)], [("due_date", 1)]],
+    "admin_tasks": [[("id", 1)], [("assignee_id", 1), ("status", 1)], [("meeting_id", 1)], [("due_date", 1)], [("batch_id", 1)]],
     "audit_logs": [[("action", 1)], [("created_at", -1)]],
     "warnings": [[("student_id", 1)], [("student_id", 1), ("created_at", -1)]],
     "admin_bonus_grants": [[("student_id", 1)], [("student_id", 1), ("created_at", -1)]],
@@ -4713,6 +4713,20 @@ class MemorizationPlanIn(BaseModel):
     target_date: Optional[str] = None   # …حتى هذا التاريخ (اختياري)
     start_date: Optional[str] = None    # بداية احتساب الخطة (افتراضيًا اليوم)
     notes: str = ""
+    # مكوّنات الخطة: يمكن إزالة الحفظ الجديد (طالب مراجعة فقط) أو المراجعة
+    include_new: bool = True
+    include_review: bool = True
+    # تحضير المفصّل: عدد الأجزاء (5/10/…/30) وترتيب سير الطالب في تحضيرها
+    mufassal_target: Optional[int] = None
+    mufassal_order: List[int] = []
+
+
+MUFASSAL_TARGETS = (5, 10, 15, 20, 25, 30)
+
+
+def default_mufassal_order(n: int) -> List[int]:
+    """الترتيب الافتراضي لتحضير المفصّل: آخر n جزءًا من جزء عمّ نزولًا (30، 29، …)."""
+    return list(range(30, 30 - n, -1))
 
 
 async def _hifz_state(student: dict) -> dict:
@@ -4773,9 +4787,11 @@ async def _hifz_state(student: dict) -> dict:
         else:
             reason = f"بداية الحفظ حسب الخطة من الجزء {cur}" if cur else "لا أجزاء متبقية"
 
+    include_new = (plan or {}).get("include_new", True) is not False
+    include_review = (plan or {}).get("include_review", True) is not False
     suggestion = None
     current = None
-    if cur:
+    if cur and include_new:
         start, end = juz_page_range(cur)
         done_in_cur = len(covered.get(cur, set()) & set(range(start, end + 1)))
         total_in_cur = end - start + 1
@@ -4787,8 +4803,41 @@ async def _hifz_state(student: dict) -> dict:
 
     # المراجعة المقترحة: أقدم الأجزاء المحفوظة مراجعةً (أو التي لم تُراجَع أبدًا)
     review = None
-    review_pages = (plan or {}).get("review_pages") or 0
-    if review_pages > 0 and memorized:
+    review_pages = ((plan or {}).get("review_pages") or 0) if include_review else 0
+    mufassal_target = (plan or {}).get("mufassal_target")
+    mufassal_order = [j for j in ((plan or {}).get("mufassal_order") or []) if 1 <= j <= 30]
+    if mufassal_target and not mufassal_order:
+        mufassal_order = default_mufassal_order(mufassal_target)
+    mufassal = None
+    if mufassal_target:
+        # تقدّم التحضير: آخر مراجعة لكل جزء في قائمة التحضير، والجزء التالي بالترتيب (دوريًا)
+        prep_last: Dict[int, str] = {}
+        last_prep_juz, last_prep_key = None, ""
+        for r in recs:
+            key = (r.get("record_date") or "") + (r.get("created_at") or "")
+            for j in (r.get("review_juz") or []) + ([r["partial_review_juz"]] if r.get("partial_review_juz") else []):
+                if j in mufassal_order:
+                    prep_last[j] = max(prep_last.get(j, ""), r.get("record_date") or "")
+                    if key >= last_prep_key:
+                        last_prep_juz, last_prep_key = j, key
+        nxt_i = (mufassal_order.index(last_prep_juz) + 1) % len(mufassal_order) if last_prep_juz in mufassal_order else 0
+        mufassal = {
+            "target": mufassal_target, "order": mufassal_order,
+            "reviewed": [j for j in mufassal_order if j in prep_last],
+            "not_memorized": [j for j in mufassal_order if j not in memorized],
+            "next_juz": mufassal_order[nxt_i],
+            "last_reviewed": {str(j): prep_last.get(j) for j in mufassal_order},
+        }
+        if review_pages > 0:
+            seq = mufassal_order[nxt_i:] + mufassal_order[:nxt_i]
+            full = min(review_pages // 20, len(seq))
+            rest = review_pages % 20
+            review = {"review_juz": seq[:full], "partial_review_juz": None, "partial_review_pages": 0,
+                      "mufassal": True, "last_reviewed": {str(j): prep_last.get(j) for j in seq[:full + 1]}}
+            if rest and len(seq) > full:
+                review["partial_review_juz"] = seq[full]
+                review["partial_review_pages"] = rest
+    if review is None and review_pages > 0 and memorized:
         last_review: Dict[int, str] = {}
         for r in recs:
             d = r.get("record_date") or ""
@@ -4823,6 +4872,9 @@ async def _hifz_state(student: dict) -> dict:
         "current": current,
         "suggestion": suggestion,
         "review_suggestion": review,
+        "include_new": include_new,
+        "include_review": include_review,
+        "mufassal": mufassal,
         "covered": {str(j): _merge_ranges(pgs) for j, pgs in covered.items()},
         "totals": {"total_pages": total_pages, "new_pages": new_total, "previous_pages": prev_total,
                    "juz_count": len(memorized),
@@ -4894,8 +4946,17 @@ async def save_memorization_plan(student_id: str, data: MemorizationPlanIn,
         raise HTTPException(status_code=400, detail="رقم جزء غير صالح في قائمة الأجزاء")
     if data.direction == "custom" and not juz_order:
         raise HTTPException(status_code=400, detail="اختر الأجزاء وترتيبها للترتيب المخصص")
-    if not 1 <= data.pages_per_session <= 20:
+    if not data.include_new and not data.include_review:
+        raise HTTPException(status_code=400, detail="الخطة تحتاج الحفظ الجديد أو المراجعة على الأقل")
+    if data.include_new and not 1 <= data.pages_per_session <= 20:
         raise HTTPException(status_code=400, detail="مقدار الحفظ في التسميع بين 1 و20 صفحة")
+    if data.mufassal_target is not None and data.mufassal_target not in MUFASSAL_TARGETS:
+        raise HTTPException(status_code=400, detail="تحضير المفصّل: 5 أو 10 أو 15 أو 20 أو 25 أو 30 جزءًا")
+    mufassal_order = list(dict.fromkeys(data.mufassal_order or []))
+    if any(not 1 <= j <= 30 for j in mufassal_order):
+        raise HTTPException(status_code=400, detail="رقم جزء غير صالح في ترتيب التحضير")
+    if data.mufassal_target and mufassal_order and len(mufassal_order) != data.mufassal_target:
+        raise HTTPException(status_code=400, detail=f"اختر {data.mufassal_target} أجزاء لترتيب التحضير (اخترت {len(mufassal_order)})")
     if not 0 <= data.review_pages <= 200:
         raise HTTPException(status_code=400, detail="مقدار المراجعة غير صالح")
     if data.target_pages is not None and not 1 <= data.target_pages <= TOTAL_QURAN_PAGES:
@@ -4906,9 +4967,13 @@ async def save_memorization_plan(student_id: str, data: MemorizationPlanIn,
         "student_id": student_id,
         "direction": data.direction,
         "juz_order": juz_order if data.direction == "custom" else [],
-        "pages_per_session": data.pages_per_session,
-        "review_pages": data.review_pages,
-        "target_pages": data.target_pages,
+        "pages_per_session": data.pages_per_session if data.include_new else 0,
+        "review_pages": data.review_pages if data.include_review else 0,
+        "include_new": data.include_new,
+        "include_review": data.include_review,
+        "mufassal_target": data.mufassal_target,
+        "mufassal_order": (mufassal_order or default_mufassal_order(data.mufassal_target)) if data.mufassal_target else [],
+        "target_pages": data.target_pages if data.include_new else None,  # الهدف للحفظ الجديد فقط
         "target_date": _valid_date(data.target_date, "تاريخ الهدف"),
         "start_date": _valid_date(data.start_date, "تاريخ البداية") or (existing or {}).get("start_date") or _jordan_today(),
         "notes": (data.notes or "").strip(),
@@ -4918,8 +4983,11 @@ async def save_memorization_plan(student_id: str, data: MemorizationPlanIn,
     }
     await db.memorization_plans.update_one({"student_id": student_id}, {"$set": plan}, upsert=True)
     if not existing:
-        await create_notification_internal(student_id, "📋 خطة حفظ جديدة",
-                                           f"وُضعت لك خطة حفظ: {data.pages_per_session} صفحة في كل تسميع", "info")
+        msg = (f"وُضعت لك خطة حفظ: {data.pages_per_session} صفحة في كل تسميع" if data.include_new
+               else "وُضعت لك خطة مراجعة")
+        if data.mufassal_target:
+            msg += f" — تحضير المفصّل {data.mufassal_target} أجزاء"
+        await create_notification_internal(student_id, "📋 خطة جديدة", msg, "info")
     return plan
 
 
@@ -12489,6 +12557,8 @@ class TaskIn(BaseModel):
     priority: str = "normal"
     due_date: Optional[str] = None
     assignee_id: Optional[str] = None  # None = المدير نفسه
+    # إسناد لأكثر من مشرف: تُنشأ نسخة لكل مشرف (كلٌّ ينجز نسخته)، مربوطة بنفس batch_id
+    assignee_ids: List[str] = []
     meeting_id: Optional[str] = None
     category_id: Optional[str] = None
 
@@ -12576,9 +12646,24 @@ async def _enrich_tasks(tasks: list) -> list:
     category_ids = list({t["category_id"] for t in tasks if t.get("category_id")})
     categories = {c["id"]: c for c in await db.task_categories.find(
         {"id": {"$in": category_ids}}, {"_id": 0}).to_list(None)}
+    batch_ids = list({t["batch_id"] for t in tasks if t.get("batch_id")})
+    batches: Dict[str, dict] = {}
+    if batch_ids:
+        async for b in db.admin_tasks.find({"batch_id": {"$in": batch_ids}}, {"_id": 0, "batch_id": 1, "status": 1, "assignee_id": 1}):
+            x = batches.setdefault(b["batch_id"], {"count": 0, "done": 0, "assignee_ids": []})
+            x["count"] += 1
+            x["done"] += b.get("status") == "done"
+            x["assignee_ids"].append(b.get("assignee_id"))
+        extra = {i for x in batches.values() for i in x["assignee_ids"] if i and i not in names}
+        if extra:
+            names.update({u["id"]: u.get("name") for u in await db.users.find(
+                {"id": {"$in": list(extra)}}, {"_id": 0, "id": 1, "name": 1}).to_list(None)})
     today = _jordan_today()
     for t in tasks:
         t["assignee_name"] = names.get(t.get("assignee_id"))
+        b = batches.get(t.get("batch_id"))
+        t["batch"] = {"count": b["count"], "done": b["done"],
+                      "names": [names.get(i) or "الإدارة" for i in b["assignee_ids"]]} if b else None
         m = meetings.get(t.get("meeting_id"))
         t["meeting_title"] = m["title"] if m else None
         t["meeting_date"] = m["date"] if m else None
@@ -12924,30 +13009,37 @@ async def create_task(data: TaskIn, current_user: dict = Depends(get_current_use
     ensure_role(current_user, "admin", "فقط المدير يمكنه إضافة مهمة")
     if not data.title.strip():
         raise HTTPException(status_code=400, detail="عنوان المهمة مطلوب")
-    assignee = await _check_assignee(data.assignee_id)
+    ids = list(dict.fromkeys([i for i in (data.assignee_ids or []) if i])) or [data.assignee_id or None]
+    assignees = [await _check_assignee(i) for i in ids]
     await _check_meeting(data.meeting_id)
     await _check_category(data.category_id)
     now = datetime.now(timezone.utc).isoformat()
-    task = {
-        "id": str(uuid.uuid4()),
-        "title": data.title.strip(),
-        "details": data.details.strip(),
-        "priority": data.priority if data.priority in TASK_PRIORITIES else "normal",
-        "due_date": _valid_date(data.due_date, "تاريخ الاستحقاق"),
-        "assignee_id": data.assignee_id or None,
-        "meeting_id": data.meeting_id or None,
-        "category_id": data.category_id or None,
-        "status": "todo",
-        "note": None,
-        "done_at": None,
-        "created_by": current_user["user_id"],
-        "created_at": now,
-        "updated_at": now,
-    }
-    await db.admin_tasks.insert_one(task)
-    task.pop("_id", None)
-    await _notify_task_assigned(task, assignee)
-    return (await _enrich_tasks([task]))[0]
+    batch_id = str(uuid.uuid4()) if len(ids) > 1 else None
+    created = []
+    for aid, assignee in zip(ids, assignees):
+        task = {
+            "id": str(uuid.uuid4()),
+            "title": data.title.strip(),
+            "details": data.details.strip(),
+            "priority": data.priority if data.priority in TASK_PRIORITIES else "normal",
+            "due_date": _valid_date(data.due_date, "تاريخ الاستحقاق"),
+            "assignee_id": aid,
+            "batch_id": batch_id,
+            "meeting_id": data.meeting_id or None,
+            "category_id": data.category_id or None,
+            "status": "todo",
+            "note": None,
+            "done_at": None,
+            "created_by": current_user["user_id"],
+            "created_at": now,
+            "updated_at": now,
+        }
+        await db.admin_tasks.insert_one(task)
+        task.pop("_id", None)
+        await _notify_task_assigned(task, assignee)
+        created.append(task)
+    enriched = await _enrich_tasks(created)
+    return {**enriched[0], "created_count": len(enriched)}
 
 
 @api_router.put("/tasks/{task_id}")

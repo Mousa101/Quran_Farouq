@@ -305,6 +305,8 @@ const RecitationsNew = () => {
       setFormData((prev) => ({
         ...prev,
         ...(sg ? { juz_number: sg.juz_number, page_from: String(sg.page_from), page_to: String(sg.page_to) } : {}),
+        // خطة مراجعة فقط: لا حفظ جديد في التسميع
+        ...(h.include_new === false ? { has_new_memorization: false } : {}),
         ...(rv ? {
           has_review: true,
           review_juz: rv.review_juz || [],
@@ -785,13 +787,18 @@ const RecitationsNew = () => {
                   <p className="text-emerald-200 text-sm">
                     {hifz.suggestion.reason} — المقترح: الجزء {hifz.suggestion.juz_number} من ص {hifz.suggestion.page_from} إلى ص {hifz.suggestion.page_to}
                   </p>
-                ) : <p className="text-slate-300 text-sm">لا يوجد جزء متبقٍّ حسب ترتيب الخطة.</p>}
+                ) : <p className="text-slate-300 text-sm">{hifz.include_new === false ? 'خطة مراجعة فقط — بلا حفظ جديد.' : 'لا يوجد جزء متبقٍّ حسب ترتيب الخطة.'}</p>}
+                {hifz.mufassal && (
+                  <p className="text-amber-200 text-sm">
+                    تحضير المفصّل ({hifz.mufassal.target} أجزاء): روجع {hifz.mufassal.reviewed.length} — التالي بالترتيب الجزء {hifz.mufassal.next_juz}
+                  </p>
+                )}
                 {hifz.review_suggestion && (
                   <p className="text-blue-200 text-sm">
                     مراجعة مقترحة: {[
                       hifz.review_suggestion.review_juz?.length ? `الأجزاء ${hifz.review_suggestion.review_juz.join('، ')}` : '',
                       hifz.review_suggestion.partial_review_pages ? `${hifz.review_suggestion.partial_review_pages} صفحات من جزء ${hifz.review_suggestion.partial_review_juz}` : '',
-                    ].filter(Boolean).join(' و')} (الأقدم مراجعةً)
+                    ].filter(Boolean).join(' و')} ({hifz.review_suggestion.mufassal ? 'حسب ترتيب تحضير المفصّل' : 'الأقدم مراجعةً'})
                   </p>
                 )}
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">

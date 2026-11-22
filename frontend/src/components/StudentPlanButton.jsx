@@ -63,11 +63,23 @@ const StudentPlanButton = ({ student: studentProp, className = '', size = 'sm', 
             <p className="text-center text-slate-400 py-6">لم تُحدَّد خطة حفظ لهذا الطالب بعد.</p>
           ) : (
             <div data-testid="student-plan-view">
-              <Row k="مقدار الحفظ في كل تسميع" v={`${plan.pages_per_session || 1} صفحة`} />
-              <Row k="ترتيب الأجزاء" v={DIRECTION[plan.direction] || plan.direction} />
-              {plan.direction === 'custom' && plan.juz_order?.length > 0 && <Row k="الأجزاء بالترتيب" v={plan.juz_order.join(' ← ')} />}
-              <Row k="المراجعة المقترحة" v={plan.review_pages ? `${plan.review_pages} صفحة` : '—'} />
-              <Row k="الهدف" v={plan.target_pages ? `${plan.target_pages} صفحة${plan.target_date ? ` حتى ${fmtDate(plan.target_date)}` : ''}` : '—'} />
+              <Row k="نوع الخطة" v={plan.include_new === false ? 'مراجعة فقط' : plan.include_review === false ? 'حفظ جديد فقط' : 'حفظ جديد + مراجعة'} />
+              {plan.include_new !== false && (
+                <>
+                  <Row k="مقدار الحفظ في كل تسميع" v={`${plan.pages_per_session || 1} صفحة`} />
+                  <Row k="ترتيب سير الطالب" v={DIRECTION[plan.direction] || plan.direction} />
+                  {plan.direction === 'custom' && plan.juz_order?.length > 0 && <Row k="الأجزاء بالترتيب" v={plan.juz_order.join(' ← ')} />}
+                </>
+              )}
+              {plan.include_review !== false && <Row k="المراجعة المقترحة" v={plan.review_pages ? `${plan.review_pages} صفحة` : '—'} />}
+              {plan.mufassal_target ? (
+                <>
+                  <Row k="تحضير المفصّل" v={`${plan.mufassal_target} أجزاء`} />
+                  <Row k="ترتيب التحضير" v={(plan.mufassal_order || []).join(' ← ')} />
+                </>
+              ) : null}
+              {plan.include_new !== false && <Row k="الهدف" v={plan.target_pages ? `${plan.target_pages} صفحة${plan.target_date ? ` حتى ${fmtDate(plan.target_date)}` : ''}` : '—'} />}
+              {plan.include_new === false && plan.target_date && <Row k="حتى تاريخ" v={fmtDate(plan.target_date)} />}
               {plan.start_date && <Row k="بداية الخطة" v={fmtDate(plan.start_date)} />}
               {plan.notes && <Row k="ملاحظات" v={plan.notes} />}
             </div>
@@ -79,6 +91,18 @@ const StudentPlanButton = ({ student: studentProp, className = '', size = 'sm', 
                   الجزء الحالي {status.current.juz}: {status.current.done}/{status.current.total} صفحة</p>
               )}
               {status.suggestion && <p className="text-slate-400">التسميع القادم: صفحة {status.suggestion.page_from} – {status.suggestion.page_to}</p>}
+              {status.mufassal && (
+                <p className="text-amber-500" data-testid="plan-mufassal-progress">
+                  تحضير المفصّل: روجع {status.mufassal.reviewed.length} من {status.mufassal.target} — الجزء التالي {status.mufassal.next_juz}
+                  {status.mufassal.not_memorized.length > 0 && <span className="text-red-400"> (غير محفوظ بعد: {status.mufassal.not_memorized.join('، ')})</span>}
+                </p>
+              )}
+              {status.review_suggestion && (
+                <p className="text-slate-400">المراجعة القادمة: {[
+                  status.review_suggestion.review_juz?.length ? `أجزاء ${status.review_suggestion.review_juz.join('، ')}` : '',
+                  status.review_suggestion.partial_review_pages ? `${status.review_suggestion.partial_review_pages} ص من جزء ${status.review_suggestion.partial_review_juz}` : '',
+                ].filter(Boolean).join(' + ')}</p>
+              )}
               {status.plan_status && (
                 <p className={`flex items-center gap-1 ${status.plan_status.status === 'behind' ? 'text-red-400' : 'text-emerald-500'}`}>
                   <Target className="w-4 h-4" />{status.plan_status.label} ({status.plan_status.done}/{status.plan_status.target})

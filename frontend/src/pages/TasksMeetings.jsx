@@ -18,7 +18,8 @@ import { TASK_STATUS, TASK_PRIORITY } from '../lib/tasks';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const EMPTY_TASK = { title: '', details: '', priority: 'normal', due_date: '', assignee_id: '', meeting_id: '', category_id: '' };
+const EMPTY_TASK = { title: '', details: '', priority: 'normal', due_date: '', assignee_id: '', assignee_ids: [], meeting_id: '', category_id: '' };
+const MULTI = '__multi'; // خيار «عدة مشرفين»
 
 // قائمة المهام (المدير). محاضر الاجتماعات في صفحة مستقلة، ومنها تُرحَّل البنود إلى هنا.
 const TasksMeetings = () => {
@@ -129,16 +130,18 @@ const TasksMeetings = () => {
     details: t.details || '',
     priority: t.priority,
     due_date: t.due_date || null,
-    assignee_id: t.assignee_id || null,
+    assignee_id: t.assignee_id && t.assignee_id !== MULTI ? t.assignee_id : null,
     meeting_id: t.meeting_id || null,
     category_id: t.category_id || null,
   });
 
   const addTask = async (t, reset) => {
     if (!t.title.trim()) { toast.error('أدخل عنوان المهمة'); return; }
+    const multi = t.assignee_id === MULTI;
+    if (multi && (t.assignee_ids || []).length === 0) { toast.error('اختر المشرفين'); return; }
     try {
-      await axios.post(`${API}/tasks`, taskPayload(t));
-      toast.success('تمت إضافة المهمة');
+      const res = await axios.post(`${API}/tasks`, { ...taskPayload(t), assignee_ids: multi ? t.assignee_ids : [] });
+      toast.success(res.data?.created_count > 1 ? `تمت إضافة المهمة لـ ${res.data.created_count} مشرفين` : 'تمت إضافة المهمة');
       reset();
       refreshAll();
     } catch (e) { toast.error(e.response?.data?.detail || 'فشل في الإضافة'); }
@@ -210,6 +213,11 @@ const TasksMeetings = () => {
           {t.details && <RichText text={t.details} className={isDark ? 'text-slate-300' : 'text-slate-700'} />}
           <div className={`text-xs flex flex-wrap gap-x-4 gap-y-1 ${muted}`}>
             <span>المسؤول: {t.assignee_name || 'الإدارة'}</span>
+            {t.batch && (
+              <span className="text-sky-500" title={t.batch.names.join('، ')} data-testid="task-batch">
+                مهمة مشتركة لـ {t.batch.count} مشرفين — أنجزها {t.batch.done}
+              </span>
+            )}
             {t.due_date && <span className={t.is_overdue ? 'text-red-400' : ''}>الموعد: {fmtDate(t.due_date)}</span>}
             {showMeeting && t.meeting_title && (
               <Link to={`/meetings?open=${t.meeting_id}`} className="underline">
@@ -239,8 +247,9 @@ const TasksMeetings = () => {
       </div>
       <div className="xl:col-span-3">
         <Label className={muted}>المسؤول</Label>
-        <select value={value.assignee_id} onChange={(e) => onChange({ ...value, assignee_id: e.target.value })} className={`w-full ${selectCls}`}>
+        <select value={value.assignee_id} onChange={(e) => onChange({ ...value, assignee_id: e.target.value })} className={`w-full ${selectCls}`} data-testid="task-assignee">
           {assigneeOptions}
+          <option value={MULTI}>عدة مشرفين…</option>
         </select>
       </div>
       <div className="xl:col-span-2">
@@ -271,6 +280,23 @@ const TasksMeetings = () => {
       <div className="xl:col-span-1">
         <Button onClick={onAdd} className="w-full bg-emerald-600 hover:bg-emerald-700"><Plus className="w-4 h-4" /></Button>
       </div>
+      {value.assignee_id === MULTI && (
+        <div className={`col-span-2 xl:col-span-12 rounded-lg border p-2 flex flex-wrap gap-x-4 gap-y-1 ${isDark ? 'border-white/10' : 'border-slate-200'}`} data-testid="task-multi-assignees">
+          <span className={`text-xs ${muted}`}>المشرفون ({(value.assignee_ids || []).length}):</span>
+          <button type="button" className="text-xs text-sky-500 underline"
+            onClick={() => onChange({ ...value, assignee_ids: (value.assignee_ids || []).length === sheikhs.length ? [] : sheikhs.map((x) => x.id) })}>
+            {(value.assignee_ids || []).length === sheikhs.length ? 'إلغاء الكل' : 'تحديد الكل'}
+          </button>
+          {sheikhs.map((sh) => (
+            <label key={sh.id} className={`flex items-center gap-1 text-sm ${strong}`}>
+              <input type="checkbox" checked={(value.assignee_ids || []).includes(sh.id)}
+                onChange={(e) => onChange({ ...value, assignee_ids: e.target.checked ? [...(value.assignee_ids || []), sh.id] : (value.assignee_ids || []).filter((i) => i !== sh.id) })} />
+              {sh.name}
+            </label>
+          ))}
+          <span className={`text-[11px] w-full ${muted}`}>تُنشأ نسخة من المهمة لكل مشرف، وكلٌّ ينجز نسخته.</span>
+        </div>
+      )}
     </div>
   );
 

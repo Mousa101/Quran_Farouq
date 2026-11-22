@@ -17,6 +17,16 @@ const Sidebar = () => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   // الطالب «مساعد المشرف» يظهر له رابط صفحة التسجيل
   const [isGroupAssistant, setIsGroupAssistant] = useState(false);
+  // عدد مهام المشرف المفتوحة (شارة بجانب «مهامي») — يتحدّث مع التنقل وكل دقيقتين
+  const [openTasks, setOpenTasks] = useState(0);
+  useEffect(() => {
+    if (user?.role !== 'sheikh') { setOpenTasks(0); return undefined; }
+    const load = () => axios.get(`${process.env.REACT_APP_BACKEND_URL}/api/tasks/summary`)
+      .then((r) => setOpenTasks(r.data?.open || 0)).catch(() => {});
+    load();
+    const t = setInterval(load, 120000);
+    return () => clearInterval(t);
+  }, [user?.id, user?.role, location.pathname]);
   useEffect(() => {
     if (user?.role !== 'student') { setIsGroupAssistant(false); return; }
     axios.get(`${process.env.REACT_APP_BACKEND_URL}/api/assistant/me`)
@@ -108,6 +118,11 @@ const Sidebar = () => {
           >
             <item.icon className="w-5 h-5 flex-shrink-0" />
             <span className="font-medium truncate">{item.label}</span>
+            {item.to === '/my-tasks' && openTasks > 0 && (
+              <span className="mr-auto min-w-[1.25rem] h-5 px-1.5 rounded-full bg-red-500 text-white text-xs font-bold flex items-center justify-center" data-testid="my-tasks-count">
+                {openTasks}
+              </span>
+            )}
           </NavLink>
         ))}
       </nav>
