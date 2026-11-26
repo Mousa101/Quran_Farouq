@@ -611,6 +611,7 @@ ASSISTANT_RULES = [
     ("/competitions", ("competitions",), ()),
     ("/reports/groups-overview", ("groups", "attendance", "recitations", "statistics"), ()),
     ("/parent-contacts", ("students",), ()),
+    ("/lesson-observations", ("sheikhs",), ()),
 ]
 # متاحة لأي مدير مساعد (حسابه الشخصي + الصفحة الرئيسية)
 ASSISTANT_OPEN = ("/auth/me", "/auth/login", "/users/me", "/notifications", "/health",
@@ -1624,6 +1625,7 @@ DB_INDEXES = {
                     [("student_id", 1), ("did_not_recite", 1)]],
     "recitations_archives": [[("student_id", 1)], [("term_id", 1)]],
     "parent_contacts": [[("student_id", 1)], [("contact_date", -1)]],
+    "lesson_observations": [[("id", 1)], [("sheikh_id", 1), ("date", -1)], [("group_id", 1)]],
     "attendance": [[("student_id", 1)], [("term_id", 1)], [("group_id", 1)],
                    [("student_id", 1), ("date", 1)], [("status", 1)]],
     "attendance_archives": [[("student_id", 1)], [("term_id", 1)]],
@@ -4091,6 +4093,22 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
 
     # #6 — التحقق أن اليوم من أيام التسميع حسب الجدول المرتبط بالفصل الحالي
     await ensure_lesson_day(record_date, "التسميع")
+
+    # التسميع المركّب: الحفظ الجديد والمراجعة مستقلان — يُسجَّل أحدهما دون الآخر،
+    # وتُهمَل قيم الجزء غير المؤشَّر (مثل أجزاء مراجعة مقترحة من الخطة) فلا تُحسب صفحاتها.
+    rd = recitation_data
+    if rd.recitation_type == "combined" and not rd.did_not_recite:
+        if not rd.has_new_memorization and not rd.has_review:
+            raise HTTPException(status_code=400, detail="سجّل حفظًا جديدًا أو مراجعة (أو اختر «لم يسمّع»)")
+        if not rd.has_new_memorization:
+            rd.juz_number = rd.page_from = rd.page_to = rd.pages_count = rd.error_count = None
+            rd.new_pages = 0
+            rd.passed_minimum = False
+        if not rd.has_review:
+            rd.review_juz = None
+            rd.review_pages = 0
+            rd.partial_review_juz = rd.partial_review_pages = None
+            rd.passed_review_minimum = False
 
     # حساب عدد صفحات الحفظ الجديد
     new_pages = 0
@@ -11817,6 +11835,9 @@ class AnnualCompetitionRow(BaseModel):
     phone: Optional[str] = None
     residence: Optional[str] = None      # السكن
     national_id: Optional[str] = None    # الرقم الوطني أو المرجعي
+    competition_date: Optional[str] = None  # تاريخ المسابقة/الاختبار (YYYY-MM-DD)
+    source: Optional[str] = None         # center = طالب في المركز | community = من المجتمع المحلي
+    group_id: Optional[str] = None       # مجموعة طالب المركز
 
 
 class AnnualCompetitionImport(BaseModel):
@@ -11831,6 +11852,65 @@ def _norm_ar_name(name: str) -> str:
     for a, b in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ة", "ه"), ("ى", "ي"), ("ـ", "")):
         s = s.replace(a, b)
     return " ".join(s.split())
+
+
+PARTICIPANT_SOURCES = {"center": "طالب في المركز", "community": "من المجتمع المحلي"}
+
+
+async def _participant_source(source: Optional[str], group_id: Optional[str], student_id: Optional[str]):
+    """مصدر المشارك باسم المركز: طالب في المركز (ومن أي مجموعة) أو من المجتمع المحلي.
+    إن لم يُحدَّد: المرتبط بحساب طالب = طالب في المركز بمجموعته الحالية."""
+    st = None
+    if student_id:
+        st = await db.users.find_one({"id": student_id}, {"_id": 0, "group_id": 1})
+    if source not in PARTICIPANT_SOURCES:
+        source = "center" if (st or group_id) else None
+    if source == "community":
+        return source, None
+    if source == "center":
+        if group_id and not await db.groups.find_one({"id": group_id}, {"_id": 1}):
+            raise HTTPException(status_code=400, detail="المجموعة غير موجودة")
+        return source, group_id or (st or {}).get("group_id")
+    return None, None
+
+
+def _cell_date(val) -> Optional[str]:
+    """تاريخ من خلية Excel (تاريخ حقيقي أو نص بصيغ شائعة) إلى YYYY-MM-DD."""
+    if val in (None, ""):
+        return None
+    if isinstance(val, datetime):
+        return val.date().isoformat()
+    if hasattr(val, "isoformat") and not isinstance(val, (int, float, str)):
+        return val.isoformat()[:10]
+    text = str(val).strip()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(text, fmt).date().isoformat()
+        except ValueError:
+            continue
+    raise HTTPException(status_code=400, detail=f"تاريخ غير مفهوم في الملف: «{text}» — اكتبه يوم/شهر/سنة")
+
+
+def _cell_source(val) -> Optional[str]:
+    text = _norm_ar_name(str(val or ""))
+    if not text:
+        return None
+    if "مجتمع" in text or "خارج" in text or "محلي" in text:
+        return "community"
+    if "مركز" in text or "طالب" in text or "حلقه" in text:
+        return "center"
+    return None
+
+
+def _dmy(iso: Optional[str]) -> str:
+    """YYYY-MM-DD إلى يوم/شهر/سنة (للتصدير)."""
+    if not iso or len(iso) < 10:
+        return ""
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}"
+
+
+async def _groups_by_norm_name() -> dict:
+    return {_norm_ar_name(g["name"]): g["id"] for g in await db.groups.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(3000)}
 
 
 async def _annual_pass_mark(year: int) -> float:
@@ -11848,8 +11928,12 @@ async def _annual_row_doc(row: AnnualCompetitionRow, pass_mark: float, students_
     passed = row.passed
     if passed is None and row.score is not None:
         passed = row.score >= pass_mark
+    source, group_id = await _participant_source(row.source, row.group_id, student_id)
     return {
         "year": row.year,
+        "competition_date": _valid_date(row.competition_date, "تاريخ المسابقة"),
+        "source": source,
+        "group_id": group_id,
         "student_name": name,
         "student_id": student_id,
         "level": (row.level or "").strip() or None,
@@ -11908,6 +11992,7 @@ async def annual_competition_add_year(data: AnnualYearRequest, current_user: dic
 
 @api_router.get("/annual-competition")
 async def annual_competition_list(year: int, status: Optional[str] = None, search: Optional[str] = None,
+                                  source: Optional[str] = None,
                                   current_user: dict = Depends(get_current_user)):
     """المشاركون في سنة معيّنة. status: passed | failed | pending."""
     ensure_role(current_user, "admin", "فقط المدير يمكنه الوصول")
@@ -11918,6 +12003,8 @@ async def annual_competition_list(year: int, status: Optional[str] = None, searc
         q["passed"] = False
     elif status == "pending":
         q["passed"] = None
+    if source in PARTICIPANT_SOURCES:
+        q["source"] = source
     rows = await db.annual_competition.find(q, {"_id": 0}).sort([("score", -1), ("student_name", 1)]).to_list(5000)
     if search:
         needle = _norm_ar_name(search)
@@ -11932,7 +12019,7 @@ async def annual_competition_list(year: int, status: Optional[str] = None, searc
     for r in rows:
         s = students.get(r.get("student_id"))
         r["linked"] = bool(s)
-        r["group_name"] = groups.get(s.get("group_id")) if s else None
+        r["group_name"] = groups.get(r.get("group_id") or (s.get("group_id") if s else None))
         r["assessment_competition_juz"] = (s.get("annual_competition_juz") or []) if s and s.get("annual_competition") else []
         r["tajweed_level"] = s.get("tajweed_level") if s else None
     return {"year": year, "pass_mark": await _annual_pass_mark(year), "rows": rows}
@@ -11972,6 +12059,9 @@ async def annual_competition_delete(row_id: str, current_user: dict = Depends(ge
 # أسماء الأعمدة المقبولة في ملفات الاستيراد (Excel) — ترتيب المفاتيح هو ترتيب الأعمدة المعتمد
 _PARTICIPANT_NAME_HEADERS = ("اسم المشارك", "المشارك", "الاسم", "اسم الطالب", "الطالب", "name")
 _LEVEL_HEADERS = ("المستوى", "المستوي", "الفئة", "level")
+_DATE_HEADERS = ("التاريخ", "تاريخ المسابقة", "تاريخ الاختبار", "تاريخ الحصول", "تاريخ الحصول عليها", "date")
+_SOURCE_HEADERS = ("المصدر", "مصدر المشارك", "نوع المشارك", "source")
+_GROUP_HEADERS = ("المجموعة", "المجموعه", "الحلقة", "الحلقه", "group")
 PARTICIPANT_IMPORT_HEADERS = {
     "student_name": _PARTICIPANT_NAME_HEADERS,
     "level": _LEVEL_HEADERS,
@@ -11981,6 +12071,9 @@ PARTICIPANT_IMPORT_HEADERS = {
     "national_id": ("الرقم الوطني أو المرجعي", "الرقم الوطني او الرقم المرجعي", "الرقم الوطني", "الرقم المرجعي", "رقم وطني", "national id"),
     "result": ("النتيجة", "النتيجه", "الحالة", "result"),
     "notes": ("ملاحظات", "ملاحظة", "notes"),
+    "date": _DATE_HEADERS,
+    "source": _SOURCE_HEADERS,
+    "group": _GROUP_HEADERS,
 }
 TAJWEED_IMPORT_HEADERS = {
     "student_name": _PARTICIPANT_NAME_HEADERS,
@@ -11991,10 +12084,13 @@ TAJWEED_IMPORT_HEADERS = {
     "memorization": ("حفظ", "الحفظ", "الحالة حفظ", "حالة حفظ"),
     "overall": ("الحالة العامة", "الحاله العامه", "النتيجة العامة", "النتيجة", "overall"),
     "notes": ("ملاحظات", "ملاحظة", "notes"),
+    "date": _DATE_HEADERS,
+    "source": _SOURCE_HEADERS,
+    "group": _GROUP_HEADERS,
 }
 # الأعمدة الستة/السبعة الأساسية بالترتيب، للملفات التي بلا صف عناوين
-PARTICIPANT_IMPORT_ORDER = ["student_name", "level", "score", "phone", "residence", "national_id"]
-TAJWEED_IMPORT_ORDER = ["student_name", "level", "teacher", "theory", "practical", "memorization", "overall"]
+PARTICIPANT_IMPORT_ORDER = ["student_name", "level", "score", "phone", "residence", "national_id", "date", "source", "group"]
+TAJWEED_IMPORT_ORDER = ["student_name", "level", "teacher", "theory", "practical", "memorization", "overall", "date", "source", "group"]
 
 
 def _header_label(val) -> str:
@@ -12100,9 +12196,30 @@ def _participant_fields(cells: dict) -> dict:
     }
 
 
+def _origin_fields(c: dict) -> dict:
+    """التاريخ والمصدر واسم المجموعة من صف الملف (اسم المجموعة يُحوَّل لمعرّف عند الاستيراد)."""
+    return {"_date": _cell_date(c.get("date")), "source": _cell_source(c.get("source")),
+            "_group_name": _cell_text(c.get("group"))}
+
+
+def _resolve_origin(p: dict, groups_by_name: dict, date_key: str) -> dict:
+    p = dict(p)
+    p[date_key] = p.pop("_date", None)
+    gname = p.pop("_group_name", None)
+    if gname:
+        gid = groups_by_name.get(_norm_ar_name(gname))
+        if not gid:
+            who = p.get("student_name") or p.get("full_name")
+            raise HTTPException(status_code=400, detail=f"المجموعة «{gname}» غير موجودة ({who})")
+        p["group_id"] = gid
+        p["source"] = p.get("source") or "center"
+    return p
+
+
 def _parse_annual_xlsx(content: bytes) -> List[dict]:
     return [
-        {"student_name": str(c["student_name"]).strip(), "passed": _cell_result(c.get("result")), **_participant_fields(c)}
+        {"student_name": str(c["student_name"]).strip(), "passed": _cell_result(c.get("result")),
+         **_participant_fields(c), **_origin_fields(c)}
         for c in _parse_xlsx_table(content, PARTICIPANT_IMPORT_HEADERS, PARTICIPANT_IMPORT_ORDER)
     ]
 
@@ -12127,8 +12244,10 @@ async def annual_competition_import(year: int, pass_mark: Optional[float] = None
             {"year": year}, {"$setOnInsert": {"year": year, "pass_mark": ANNUAL_DEFAULT_PASS_MARK}}, upsert=True)
     mark = await _annual_pass_mark(year)
     by_name = await _students_by_norm_name()
+    gmap = await _groups_by_norm_name()
     # تُبنى كل السجلات قبل الحذف: خطأ في صف لا يُفقد الكشف القديم
-    docs = [await _annual_row_doc(AnnualCompetitionRow(year=year, **p), mark, by_name) for p in parsed]
+    docs = [await _annual_row_doc(AnnualCompetitionRow(year=year, **_resolve_origin(p, gmap, "competition_date")), mark, by_name)
+            for p in parsed]
 
     if replace:
         await db.annual_competition.delete_many({"year": year})
@@ -12158,24 +12277,57 @@ async def annual_competition_import(year: int, pass_mark: Optional[float] = None
             "added": added, "updated": updated, "linked": linked, "total": len(parsed)}
 
 
-PARTICIPANT_TEMPLATE_COLUMNS = ['اسم المشارك', 'المستوى', 'العلامة', 'رقم التلفون', 'السكن', 'الرقم الوطني أو المرجعي']
-PARTICIPANT_TEMPLATE_SAMPLE = ['محمد أحمد علي', 'المستوى الخامس (حفظ 15 جزء)', 85, '0791234567', 'عمان', '2001234567']
-TAJWEED_TEMPLATE_COLUMNS = ['اسم المشارك', 'المستوى', 'مدرس الدورة', 'نظري', 'عملي', 'حفظ', 'الحالة العامة']
-TAJWEED_TEMPLATE_SAMPLE = ['محمد أحمد علي', 'تمهيدية', 'أحمد خالد', 'ناجح', 'ناجح', 'راسب', 'راسب']
+PARTICIPANT_TEMPLATE_COLUMNS = ['اسم المشارك', 'المستوى', 'العلامة', 'رقم التلفون', 'السكن', 'الرقم الوطني أو المرجعي',
+                                'التاريخ', 'المصدر', 'المجموعة']
+PARTICIPANT_TEMPLATE_SAMPLE = ['محمد أحمد علي', 'المستوى الخامس (حفظ 15 جزء)', 85, '0791234567', 'عمان', '2001234567',
+                               '__DATE__', 'طالب في المركز', '__GROUP__']
+TAJWEED_TEMPLATE_COLUMNS = ['اسم المشارك', 'المستوى', 'مدرس الدورة', 'نظري', 'عملي', 'حفظ', 'الحالة العامة',
+                            'التاريخ', 'المصدر', 'المجموعة']
+TAJWEED_TEMPLATE_SAMPLE = ['محمد أحمد علي', 'تمهيدية', 'أحمد خالد', 'ناجح', 'ناجح', 'راسب', 'راسب',
+                           '__DATE__', 'من المجتمع المحلي', '']
 
 
-def _import_template(columns: List[str], sample: list, filename: str):
+async def _import_template(columns: List[str], sample: list, filename: str):
+    """نموذج الاستيراد: صف عناوين + صف مثال. عمود التاريخ بتنسيق تاريخ (يوم/شهر/سنة)،
+    وعمودا المصدر والمجموعة بقوائم منسدلة (المجموعات الحالية في المركز)."""
     output = io.BytesIO()
     wb = xlsxwriter.Workbook(output, {'in_memory': True})
     head_f = wb.add_format({'bold': True, 'bg_color': '#1e3a5f', 'font_color': 'white', 'border': 1, 'align': 'center'})
     text_f = wb.add_format({'num_format': '@'})
+    date_f = wb.add_format({'num_format': 'dd/mm/yyyy', 'align': 'center'})
+    note_f = wb.add_format({'italic': True, 'font_color': '#64748b'})
     sh = wb.add_worksheet('الكشف')
     sh.right_to_left()
+    groups = [g["name"] for g in await db.groups.find({}, {"_id": 0, "name": 1}).sort("name", 1).to_list(500)]
     for c, h in enumerate(columns):
         sh.write(0, c, h, head_f)
+    today = datetime.now(timezone.utc) + timedelta(hours=3)
     for c, v in enumerate(sample):
-        sh.write(1, c, v, text_f if isinstance(v, str) else None)
-    sh.set_column(0, 1, 28); sh.set_column(2, len(columns) - 1, 16)
+        if v == '__DATE__':
+            sh.write_datetime(1, c, datetime(today.year, today.month, today.day), date_f)
+        elif v == '__GROUP__':
+            sh.write(1, c, groups[0] if groups else '', text_f)
+        else:
+            sh.write(1, c, v, text_f if isinstance(v, str) else None)
+    sh.set_column(0, 1, 28)
+    sh.set_column(2, len(columns) - 1, 16)
+    if 'التاريخ' in columns:
+        c = columns.index('التاريخ')
+        sh.set_column(c, c, 14, date_f)
+    if 'المصدر' in columns:
+        c = columns.index('المصدر')
+        sh.data_validation(1, c, 2000, c, {'validate': 'list', 'source': list(PARTICIPANT_SOURCES.values())})
+        sh.set_column(c, c, 20)
+    if 'المجموعة' in columns and groups:
+        c = columns.index('المجموعة')
+        lists = wb.add_worksheet('المجموعات')
+        for i, g in enumerate(groups):
+            lists.write(i, 0, g)
+        lists.hide()
+        sh.data_validation(1, c, 2000, c, {'validate': 'list', 'ignore_blank': True,
+                                            'source': "='المجموعات'!$A$1:$A$%d" % len(groups)})
+        sh.set_column(c, c, 22)
+    sh.write(3, 0, 'ملاحظة: «المصدر» طالب في المركز أو من المجتمع المحلي، وطالب المركز تُختار مجموعته. التاريخ يوم/شهر/سنة.', note_f)
     wb.close()
     return _xlsx_response(output, filename)
 
@@ -12184,14 +12336,14 @@ def _import_template(columns: List[str], sample: list, filename: str):
 async def annual_competition_template(current_user: dict = Depends(get_current_user)):
     """نموذج Excel فارغ بالأعمدة المطلوبة للاستيراد."""
     ensure_role(current_user, "admin", "فقط المدير يمكنه الوصول")
-    return _import_template(PARTICIPANT_TEMPLATE_COLUMNS, PARTICIPANT_TEMPLATE_SAMPLE, "annual_competition_template.xlsx")
+    return await _import_template(PARTICIPANT_TEMPLATE_COLUMNS, PARTICIPANT_TEMPLATE_SAMPLE, "annual_competition_template.xlsx")
 
 
 @api_router.get("/annual-competition/export")
 async def annual_competition_export(year: int, status: Optional[str] = None,
                                     current_user: dict = Depends(get_current_user)):
     ensure_role(current_user, "admin", "فقط المدير يمكنه التصدير")
-    data = await annual_competition_list(year, status, None, current_user)
+    data = await annual_competition_list(year, status, None, None, current_user)
     output = io.BytesIO()
     wb = xlsxwriter.Workbook(output, {'in_memory': True})
     title_f = wb.add_format({'bold': True, 'font_size': 15, 'align': 'center', 'bg_color': '#0d9488', 'font_color': 'white'})
@@ -12199,16 +12351,17 @@ async def annual_competition_export(year: int, status: Optional[str] = None,
     cell_f = wb.add_format({'border': 1, 'align': 'center'})
     sh = wb.add_worksheet(f'المسابقة {year}')
     sh.right_to_left()
-    sh.merge_range('A1:J1', f'كشف المسابقة السنوية {year} — علامة النجاح {data["pass_mark"]:g}', title_f)
+    sh.merge_range('A1:L1', f'كشف المسابقة السنوية {year} — علامة النجاح {data["pass_mark"]:g}', title_f)
     for c, h in enumerate(['#', 'الاسم', 'المستوى', 'العلامة', 'النتيجة', 'رقم التلفون', 'السكن',
-                           'الرقم الوطني أو المرجعي', 'المجموعة', 'ملاحظات']):
+                           'الرقم الوطني أو المرجعي', 'المصدر', 'المجموعة', 'التاريخ', 'ملاحظات']):
         sh.write(2, c, h, head_f)
     for i, r in enumerate(data["rows"], 1):
         result = "ناجح" if r.get("passed") is True else "راسب" if r.get("passed") is False else "—"
         sh.write_row(i + 2, 0, [i, r["student_name"], r.get("level") or "", r.get("score") if r.get("score") is not None else "",
                                 result, r.get("phone") or "", r.get("residence") or "", r.get("national_id") or "",
-                                r.get("group_name") or "", r.get("notes") or ""], cell_f)
-    sh.set_column('A:A', 5); sh.set_column('B:C', 26); sh.set_column('D:J', 14)
+                                PARTICIPANT_SOURCES.get(r.get("source"), ""), r.get("group_name") or "",
+                                _dmy(r.get("competition_date")), r.get("notes") or ""], cell_f)
+    sh.set_column('A:A', 5); sh.set_column('B:C', 26); sh.set_column('D:L', 14)
     wb.close()
     return _xlsx_response(output, f"annual_competition_{year}.xlsx")
 
@@ -12256,6 +12409,8 @@ class SupervisionRecord(BaseModel):
     practical_passed: Optional[bool] = None # التجويد: عملي
     memorization_passed: Optional[bool] = None  # التجويد: حفظ
     overall_passed: Optional[bool] = None   # التجويد: الحالة العامة
+    source: Optional[str] = None            # center = طالب في المركز | community = من المجتمع المحلي
+    group_id: Optional[str] = None          # مجموعة طالب المركز
 
 
 def _young_hafiz_grade_ok(grade: Optional[str]) -> bool:
@@ -12275,7 +12430,10 @@ async def _supervision_doc(data: SupervisionRecord, students_by_name: Optional[d
         raise HTTPException(status_code=400, detail=f"العلامة يجب أن تكون بين 0 و100 ({name})")
     student_id = data.student_id or (students_by_name if students_by_name is not None
                                      else await _students_by_norm_name()).get(_norm_ar_name(name))
+    source, group_id = await _participant_source(data.source, data.group_id, student_id)
     return {
+        "source": source,
+        "group_id": group_id,
         "kind": data.kind,
         "full_name": name,
         "level": (data.level or "").strip() or None,
@@ -12316,7 +12474,7 @@ def _parse_supervision_xlsx(content: bytes, kind: str, default_level: Optional[s
         for c in _parse_xlsx_table(content, PARTICIPANT_IMPORT_HEADERS, PARTICIPANT_IMPORT_ORDER):
             fields = _participant_fields(c)
             rows.append({"kind": kind, "full_name": str(c["student_name"]).strip(), **fields,
-                         "level": fields["level"] or default_level})
+                         "level": fields["level"] or default_level, **_origin_fields(c)})
         return rows
     return [
         {
@@ -12329,6 +12487,7 @@ def _parse_supervision_xlsx(content: bytes, kind: str, default_level: Optional[s
             "memorization_passed": _cell_result(c.get("memorization")),
             "overall_passed": _cell_result(c.get("overall")),
             "notes": _cell_text(c.get("notes")),
+            **_origin_fields(c),
         }
         for c in _parse_xlsx_table(content, TAJWEED_IMPORT_HEADERS, TAJWEED_IMPORT_ORDER)
     ]
@@ -12348,7 +12507,8 @@ async def supervision_import(kind: str, level: Optional[str] = None, replace: bo
         raise HTTPException(status_code=400, detail="الملف لا يحتوي على أسماء")
 
     by_name = await _students_by_norm_name()
-    docs = [await _supervision_doc(SupervisionRecord(**p), by_name) for p in parsed]
+    gmap = await _groups_by_norm_name()
+    docs = [await _supervision_doc(SupervisionRecord(**_resolve_origin(p, gmap, "obtained_date")), by_name) for p in parsed]
 
     q = {"kind": kind}
     if level:
@@ -12391,8 +12551,8 @@ async def supervision_template(kind: str, current_user: dict = Depends(get_curre
     """نموذج Excel فارغ بأعمدة الاستيراد."""
     ensure_role(current_user, "admin", "فقط المدير يمكنه الوصول")
     if kind == "tajweed":
-        return _import_template(TAJWEED_TEMPLATE_COLUMNS, TAJWEED_TEMPLATE_SAMPLE, "tajweed_template.xlsx")
-    return _import_template(PARTICIPANT_TEMPLATE_COLUMNS, PARTICIPANT_TEMPLATE_SAMPLE, "young_hafiz_template.xlsx")
+        return await _import_template(TAJWEED_TEMPLATE_COLUMNS, TAJWEED_TEMPLATE_SAMPLE, "tajweed_template.xlsx")
+    return await _import_template(PARTICIPANT_TEMPLATE_COLUMNS, PARTICIPANT_TEMPLATE_SAMPLE, "young_hafiz_template.xlsx")
 
 
 @api_router.get("/supervision/summary")
@@ -12434,7 +12594,7 @@ async def supervision_records(kind: str, level: Optional[str] = None,
     for r in rows:
         st = students.get(r.get("student_id"))
         r["linked"] = bool(st)
-        r["group_name"] = groups.get(st.get("group_id")) if st else None
+        r["group_name"] = groups.get(r.get("group_id") or (st.get("group_id") if st else None))
     return rows
 
 
@@ -13646,6 +13806,271 @@ async def group_assistant_me(date: Optional[str] = None, current_user: dict = De
         })
     return {"enabled": True, "permissions": me.get("assistant_permissions") or [],
             "group": group, "date": day, "students": rows}
+
+
+# ============== متابعة الدروس (زيارة صفية من المشرف التربوي) ==============
+# بطاقة زيارة لحلقة: بيانات الزيارة، تقييم 1–4 لكل معيار ضمن مجالات، نقاط القوة وفرص التحسين،
+# التوصيات وموعد المتابعة. المعلم يطّلع على زياراته ويضيف تعليقه (إقرار بالاطلاع).
+
+OBSERVATION_RATINGS = {4: "ممتاز", 3: "جيد جدًا", 2: "جيد", 1: "يحتاج إلى تحسين"}
+OBSERVATION_DOMAINS = [
+    {"key": "planning", "label": "التخطيط والإعداد", "items": [
+        ("plan", "وجود خطة للحلقة وأهداف واضحة للدرس"),
+        ("punctuality", "الالتزام بوقت بدء الحلقة وانتهائها"),
+        ("readiness", "تهيئة الطلاب والمكان قبل البدء"),
+    ]},
+    {"key": "management", "label": "إدارة الحلقة", "items": [
+        ("discipline", "ضبط الحلقة والانضباط والجلوس"),
+        ("time_split", "توزيع الوقت بعدالة على الطلاب"),
+        ("attendance", "متابعة الحضور والغياب وتسجيله"),
+        ("order", "تنظيم دور التسميع وإشغال المنتظرين"),
+    ]},
+    {"key": "recitation", "label": "التسميع والتصحيح", "items": [
+        ("correction", "دقة تصحيح الأخطاء ومتابعتها"),
+        ("tajweed", "تطبيق أحكام التجويد ومخارج الحروف"),
+        ("new_review", "الموازنة بين الحفظ الجديد والمراجعة حسب الخطة"),
+        ("recording", "تسجيل التسميع في النظام أولًا بأول"),
+        ("differences", "مراعاة الفروق الفردية بين الطلاب"),
+    ]},
+    {"key": "motivation", "label": "التفاعل والتحفيز", "items": [
+        ("encourage", "التحفيز والتشجيع والثناء"),
+        ("methods", "تنويع أساليب الحفظ والمراجعة"),
+        ("engagement", "تفاعل الطلاب ومشاركتهم"),
+    ]},
+    {"key": "conduct", "label": "القدوة والجانب التربوي", "items": [
+        ("appearance", "الهيئة والقدوة الحسنة"),
+        ("manner", "أسلوب التعامل مع الطلاب"),
+        ("values", "غرس القيم والآداب (أدب القرآن، معاني الآيات)"),
+    ]},
+    {"key": "environment", "label": "بيئة الحلقة", "items": [
+        ("place", "نظافة المكان وتهيئته"),
+        ("resources", "توفر المصاحف والوسائل المساعدة"),
+    ]},
+]
+OBSERVATION_ITEM_KEYS = {f"{d['key']}.{k}" for d in OBSERVATION_DOMAINS for k, _ in d["items"]}
+OBSERVATION_LESSON_TYPES = ["حفظ جديد", "مراجعة", "حفظ ومراجعة", "تلاوة وتجويد", "اختبار", "أخرى"]
+OBSERVATION_VISIT_TYPES = ["مجدولة", "مفاجئة", "متابعة لزيارة سابقة"]
+
+
+class LessonObservationIn(BaseModel):
+    sheikh_id: str
+    group_id: Optional[str] = None
+    date: str
+    time_from: Optional[str] = None
+    time_to: Optional[str] = None
+    visit_type: str = "مجدولة"
+    lesson_type: str = "حفظ ومراجعة"
+    students_total: Optional[int] = None
+    students_present: Optional[int] = None
+    students_recited: Optional[int] = None
+    ratings: Dict[str, int] = {}             # "domain.item" -> 1..4
+    item_notes: Dict[str, str] = {}          # ملاحظة على معيار
+    strengths: str = ""
+    improvements: str = ""
+    recommendations: str = ""
+    general_notes: str = ""
+    follow_up_date: Optional[str] = None
+    status: str = "draft"                    # draft | final
+
+
+class ObservationAckIn(BaseModel):
+    comment: str = ""
+
+
+def _observation_score(ratings: Dict[str, int]) -> Optional[dict]:
+    vals = [v for k, v in ratings.items() if k in OBSERVATION_ITEM_KEYS and v in OBSERVATION_RATINGS]
+    if not vals:
+        return None
+    pct = round(sum(vals) / (4 * len(vals)) * 100)
+    domains = {}
+    for d in OBSERVATION_DOMAINS:
+        dv = [ratings.get(f"{d['key']}.{k}") for k, _ in d["items"]]
+        dv = [v for v in dv if v in OBSERVATION_RATINGS]
+        if dv:
+            domains[d["key"]] = round(sum(dv) / (4 * len(dv)) * 100)
+    grade = "ممتاز" if pct >= 90 else "جيد جدًا" if pct >= 80 else "جيد" if pct >= 65 else "يحتاج إلى تحسين"
+    return {"percent": pct, "grade": grade, "rated": len(vals), "total": len(OBSERVATION_ITEM_KEYS), "domains": domains}
+
+
+async def _enrich_observations(rows: list) -> list:
+    ids = {r.get("sheikh_id") for r in rows} | {r.get("observer_id") for r in rows}
+    names = {u["id"]: u.get("name") for u in await db.users.find(
+        {"id": {"$in": [i for i in ids if i]}}, {"_id": 0, "id": 1, "name": 1}).to_list(None)}
+    groups = {g["id"]: g["name"] for g in await db.groups.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(3000)}
+    for r in rows:
+        r["sheikh_name"] = names.get(r.get("sheikh_id"))
+        r["observer_name"] = names.get(r.get("observer_id"))
+        r["group_name"] = groups.get(r.get("group_id"))
+        r["score"] = _observation_score(r.get("ratings") or {})
+    return rows
+
+
+@api_router.get("/lesson-observations/criteria")
+async def observation_criteria(current_user: dict = Depends(get_current_user)):
+    ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    return {
+        "ratings": [{"value": k, "label": v} for k, v in OBSERVATION_RATINGS.items()],
+        "domains": [{"key": d["key"], "label": d["label"],
+                     "items": [{"key": f"{d['key']}.{k}", "label": t} for k, t in d["items"]]} for d in OBSERVATION_DOMAINS],
+        "lesson_types": OBSERVATION_LESSON_TYPES,
+        "visit_types": OBSERVATION_VISIT_TYPES,
+    }
+
+
+@api_router.get("/lesson-observations/visit-context")
+async def observation_visit_context(group_id: str, date: str, current_user: dict = Depends(get_current_user)):
+    """تعبئة تلقائية لبطاقة الزيارة: عدد طلاب المجموعة والحاضرين ومن سمّع في ذلك اليوم."""
+    ensure_role(current_user, "admin", "غير مصرح لك")
+    sids = [s["id"] for s in await db.users.find({"role": "student", "group_id": group_id}, {"_id": 0, "id": 1}).to_list(1000)]
+    present = await db.attendance.count_documents({"student_id": {"$in": sids}, "date": date, "status": "present"})
+    recited = len(await db.recitations.distinct("student_id", {"student_id": {"$in": sids}, "record_date": date,
+                                                               "did_not_recite": {"$ne": True}}))
+    group = await db.groups.find_one({"id": group_id}, {"_id": 0, "sheikh_id": 1, "sheikh_ids": 1})
+    return {"students_total": len(sids), "students_present": present, "students_recited": recited,
+            "sheikh_ids": group_sheikh_ids(group)}
+
+
+@api_router.get("/lesson-observations")
+async def list_observations(sheikh_id: Optional[str] = None, group_id: Optional[str] = None,
+                            current_user: dict = Depends(get_current_user)):
+    """المدير: كل الزيارات (مع ملخص لكل معلم). المعلم: زياراته النهائية فقط."""
+    ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    q: Dict[str, Any] = {}
+    if current_user["role"] == "sheikh":
+        q = {"sheikh_id": current_user["user_id"], "status": "final"}
+    else:
+        if sheikh_id:
+            q["sheikh_id"] = sheikh_id
+        if group_id:
+            q["group_id"] = group_id
+    rows = await _enrich_observations(
+        await db.lesson_observations.find(q, {"_id": 0}).sort([("date", -1), ("created_at", -1)]).to_list(2000))
+    summary = {}
+    for r in rows:
+        if r.get("status") != "final" or not r["score"]:
+            continue
+        x = summary.setdefault(r["sheikh_id"], {"sheikh_id": r["sheikh_id"], "sheikh_name": r["sheikh_name"],
+                                                "visits": 0, "total": 0, "last_date": None, "last_percent": None})
+        x["visits"] += 1
+        x["total"] += r["score"]["percent"]
+        if not x["last_date"]:
+            x["last_date"], x["last_percent"] = r["date"], r["score"]["percent"]
+    teachers = sorted(({**x, "average": round(x.pop("total") / x["visits"])} for x in summary.values()),
+                      key=lambda x: x["average"])
+    today = _jordan_today()
+    due = [r for r in rows if r.get("follow_up_date") and r["follow_up_date"] <= today and r.get("status") == "final"
+           and not r.get("follow_up_done")]
+    return {"observations": rows, "teachers": teachers, "follow_ups_due": len(due)}
+
+
+async def _clean_observation(data: LessonObservationIn) -> dict:
+    sheikh = await db.users.find_one({"id": data.sheikh_id, "role": "sheikh"}, {"_id": 0, "id": 1})
+    if not sheikh:
+        raise HTTPException(status_code=400, detail="اختر المعلم/المشرف الذي تمت زيارته")
+    if data.group_id and not await db.groups.find_one({"id": data.group_id}, {"_id": 1}):
+        raise HTTPException(status_code=400, detail="المجموعة غير موجودة")
+    if not _valid_date(data.date, "تاريخ الزيارة"):
+        raise HTTPException(status_code=400, detail="تاريخ الزيارة مطلوب")
+    ratings = {k: int(v) for k, v in (data.ratings or {}).items() if k in OBSERVATION_ITEM_KEYS and int(v) in OBSERVATION_RATINGS}
+    status = data.status if data.status in ("draft", "final") else "draft"
+    if status == "final" and len(ratings) < len(OBSERVATION_ITEM_KEYS) // 2:
+        raise HTTPException(status_code=400, detail="قيّم نصف المعايير على الأقل قبل اعتماد الزيارة")
+    for n in (data.students_total, data.students_present, data.students_recited):
+        if n is not None and not 0 <= n <= 1000:
+            raise HTTPException(status_code=400, detail="أعداد الطلاب غير صحيحة")
+    return {
+        "sheikh_id": data.sheikh_id,
+        "group_id": data.group_id or None,
+        "date": data.date,
+        "time_from": (data.time_from or "").strip() or None,
+        "time_to": (data.time_to or "").strip() or None,
+        "visit_type": data.visit_type if data.visit_type in OBSERVATION_VISIT_TYPES else "مجدولة",
+        "lesson_type": data.lesson_type if data.lesson_type in OBSERVATION_LESSON_TYPES else "أخرى",
+        "students_total": data.students_total,
+        "students_present": data.students_present,
+        "students_recited": data.students_recited,
+        "ratings": ratings,
+        "item_notes": {k: v.strip()[:500] for k, v in (data.item_notes or {}).items() if k in OBSERVATION_ITEM_KEYS and v and v.strip()},
+        "strengths": data.strengths.strip(),
+        "improvements": data.improvements.strip(),
+        "recommendations": data.recommendations.strip(),
+        "general_notes": data.general_notes.strip(),
+        "follow_up_date": _valid_date(data.follow_up_date, "موعد المتابعة"),
+        "status": status,
+    }
+
+
+async def _notify_observation_final(obs: dict):
+    score = _observation_score(obs.get("ratings") or {})
+    pct = f" — التقدير {score['grade']} ({score['percent']}%)" if score else ""
+    await create_notification_internal(obs["sheikh_id"], "📋 تقرير زيارة صفية",
+                                       f"زيارة بتاريخ {obs['date']}{pct}. اطّلع على التقرير وأضف تعليقك من «متابعة الدروس».",
+                                       "info", "system")
+
+
+@api_router.post("/lesson-observations")
+async def create_observation(data: LessonObservationIn, current_user: dict = Depends(get_current_user)):
+    ensure_role(current_user, "admin", "فقط الإدارة تسجّل زيارات الدروس")
+    doc = await _clean_observation(data)
+    now = datetime.now(timezone.utc).isoformat()
+    doc.update(id=str(uuid.uuid4()), observer_id=current_user["user_id"], created_at=now, updated_at=now,
+               teacher_comment=None, acknowledged_at=None, follow_up_done=False)
+    await db.lesson_observations.insert_one(dict(doc))
+    if doc["status"] == "final":
+        await _notify_observation_final(doc)
+    return (await _enrich_observations([doc]))[0]
+
+
+@api_router.put("/lesson-observations/{obs_id}")
+async def update_observation(obs_id: str, data: LessonObservationIn, current_user: dict = Depends(get_current_user)):
+    ensure_role(current_user, "admin", "فقط الإدارة تعدّل زيارات الدروس")
+    old = await db.lesson_observations.find_one({"id": obs_id}, {"_id": 0})
+    if not old:
+        raise HTTPException(status_code=404, detail="الزيارة غير موجودة")
+    doc = await _clean_observation(data)
+    doc["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.lesson_observations.update_one({"id": obs_id}, {"$set": doc})
+    new = await db.lesson_observations.find_one({"id": obs_id}, {"_id": 0})
+    if old.get("status") != "final" and new["status"] == "final":
+        await _notify_observation_final(new)
+    return (await _enrich_observations([new]))[0]
+
+
+@api_router.patch("/lesson-observations/{obs_id}/follow-up")
+async def observation_follow_up_done(obs_id: str, current_user: dict = Depends(get_current_user)):
+    ensure_role(current_user, "admin", "غير مصرح لك")
+    res = await db.lesson_observations.update_one({"id": obs_id}, {"$set": {"follow_up_done": True}})
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="الزيارة غير موجودة")
+    return {"message": "تمت المتابعة"}
+
+
+@api_router.patch("/lesson-observations/{obs_id}/acknowledge")
+async def acknowledge_observation(obs_id: str, data: ObservationAckIn, current_user: dict = Depends(get_current_user)):
+    """المعلم يقرّ بالاطلاع على تقرير الزيارة ويضيف تعليقه."""
+    ensure_role(current_user, "sheikh", "هذا الإجراء للمعلم")
+    obs = await db.lesson_observations.find_one({"id": obs_id, "sheikh_id": current_user["user_id"], "status": "final"}, {"_id": 0})
+    if not obs:
+        raise HTTPException(status_code=404, detail="الزيارة غير موجودة")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.lesson_observations.update_one({"id": obs_id}, {"$set": {
+        "teacher_comment": data.comment.strip()[:2000] or None, "acknowledged_at": now}})
+    for a in await db.users.find({"role": "admin", "is_assistant": {"$ne": True}}, {"_id": 0, "id": 1}).to_list(None):
+        await create_notification_internal(a["id"], "✅ اطّلاع على تقرير زيارة",
+                                           f"{current_user.get('name') or 'المعلم'} اطّلع على تقرير زيارة {obs['date']}"
+                                           + (" وأضاف تعليقًا" if data.comment.strip() else ""), "info", "system")
+    return {"message": "تم تسجيل اطّلاعك"}
+
+
+@api_router.delete("/lesson-observations/{obs_id}")
+async def delete_observation(obs_id: str, current_user: dict = Depends(get_current_user)):
+    ensure_role(current_user, "admin", "فقط الإدارة تحذف الزيارات")
+    obs = await db.lesson_observations.find_one({"id": obs_id}, {"_id": 0, "date": 1})
+    if not obs:
+        raise HTTPException(status_code=404, detail="الزيارة غير موجودة")
+    await db.lesson_observations.delete_one({"id": obs_id})
+    await log_admin_action(current_user, "delete_observation", "lesson_observation", obs_id, obs.get("date"))
+    return {"message": "تم حذف الزيارة"}
 
 # Include the router
 app.include_router(api_router, dependencies=[Depends(enforce_assistant_permissions)])

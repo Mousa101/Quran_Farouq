@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { toast } from 'sonner';
 import { Plus, Trash2, Edit, Search, ArrowRight, Star, BookOpen, Link2, Loader2, UserPlus, CheckCircle, Upload, Download, FileSpreadsheet } from 'lucide-react';
 import StudentLink from '../components/StudentLink';
+import ParticipantOrigin, { originText } from '../components/ParticipantOrigin';
 import { SCHOOL_GRADES } from '../lib/constants';
 import { formatDate } from '../lib/utils';
 
@@ -27,6 +28,7 @@ const emptyRecord = (kind, level = '') => ({
   kind, full_name: '', level, obtained_date: '', place: '', birth_date: '', school_grade: '',
   phone: '', juz_count: '', student_id: null, notes: '', score: '', residence: '', national_id: '',
   teacher: '', theory_passed: null, practical_passed: null, memorization_passed: null, overall_passed: null,
+  source: '', group_id: '',
 });
 
 // حالات ورقة التجويد: كل عمود ناجح/راسب
@@ -98,8 +100,14 @@ const SupervisionFile = ({ kind }) => {
       ...d,
       juz_count: d.juz_count === '' ? null : Number(d.juz_count),
       score: d.score === '' ? null : Number(d.score),
+      obtained_date: d.obtained_date || null,
+      birth_date: d.birth_date || null,
+      source: d.source || null,
+      group_id: d.source === 'center' ? (d.group_id || null) : null,
     };
     delete body.id;
+    delete body.linked;
+    delete body.group_name;
     setBusy(true);
     try {
       if (d.id) await axios.put(`${API}/supervision/records/${d.id}`, body);
@@ -325,7 +333,7 @@ const SupervisionFile = ({ kind }) => {
                     <th className="p-2 text-right">تاريخ الحصول</th>
                     <th className="p-2 text-right">المكان</th>
                     <th className="p-2 text-right">الصف</th>
-                    <th className="p-2 text-right">الربط</th>
+                    <th className="p-2 text-right">المشارك</th>
                     <th className="p-2 text-right">ملاحظات</th>
                     <th className="p-2" />
                   </tr>
@@ -352,11 +360,10 @@ const SupervisionFile = ({ kind }) => {
                       <td className={`p-2 ${muted}`}>{r.place || '—'}</td>
                       <td className={`p-2 ${muted}`}>{r.school_grade || '—'}</td>
                       <td className="p-2">
-                        {r.linked ? (
-                          <span className="flex items-center gap-1 text-xs text-sky-400"><Link2 className="w-3 h-3" />{r.group_name || 'طالب في المركز'}</span>
-                        ) : (
-                          <span className={`text-xs ${muted}`}>من خارج المركز</span>
-                        )}
+                        <span className={`flex items-center gap-1 text-xs whitespace-nowrap ${r.source === 'community' ? 'text-amber-500' : r.source || r.linked ? 'text-sky-400' : muted}`} data-testid="participant-origin">
+                          {r.linked && <Link2 className="w-3 h-3" />}
+                          {r.source || r.group_name ? originText(r) : (r.linked ? 'طالب في المركز' : 'غير محدد')}
+                        </span>
                       </td>
                       <td className={`p-2 text-xs ${muted}`}>{r.notes || ''}</td>
                       <td className="p-2">
@@ -445,6 +452,7 @@ const SupervisionFile = ({ kind }) => {
                   ))}
                 </>
               )}
+              <ParticipantOrigin value={dialog} onChange={setDialog} isDark={isDark} muted={muted} />
               <div>
                 <Label className={muted}>تاريخ الحصول عليها</Label>
                 <Input type="date" value={dialog.obtained_date} onChange={(e) => setDialog({ ...dialog, obtained_date: e.target.value })} className={field} dir="ltr" />
@@ -495,8 +503,8 @@ const SupervisionFile = ({ kind }) => {
           <div className="space-y-3 mt-2 text-sm">
             <p className={muted}>
               {isTajweed
-                ? <>ملف Excel (xlsx) بالأعمدة بالترتيب: <b>اسم المشارك</b>، المستوى، مدرس الدورة، نظري، عملي، حفظ، الحالة العامة. تُكتب الحالات: ناجح أو راسب.</>
-                : <>ملف Excel (xlsx) بالأعمدة بالترتيب: <b>اسم المشارك</b>، المستوى، العلامة، رقم التلفون، السكن، الرقم الوطني أو المرجعي.</>}
+                ? <>ملف Excel (xlsx) بالأعمدة بالترتيب: <b>اسم المشارك</b>، المستوى، مدرس الدورة، نظري، عملي، حفظ، الحالة العامة، التاريخ، المصدر (طالب في المركز / من المجتمع المحلي)، المجموعة. تُكتب الحالات: ناجح أو راسب.</>
+                : <>ملف Excel (xlsx) بالأعمدة بالترتيب: <b>اسم المشارك</b>، المستوى، العلامة، رقم التلفون، السكن، الرقم الوطني أو المرجعي، التاريخ، المصدر، المجموعة.</>}
               {level && ' كل صفوف الملف ستُسجَّل على هذا المستوى.'}
             </p>
             <Button variant="outline" size="sm" onClick={downloadTemplate} className={outline}>

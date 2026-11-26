@@ -405,17 +405,18 @@ const RecitationsNew = () => {
         student_id: selectedStudent.id,
         recitation_type: 'combined',
         date: dateStr,
+        // الحفظ الجديد والمراجعة مستقلان: يُرسل فقط ما أُشِّر عليه
         has_new_memorization: formData.has_new_memorization,
-        juz_number: formData.juz_number,
+        juz_number: formData.has_new_memorization ? formData.juz_number : null,
         page_from: pageFrom,
         page_to: pageTo,
-        error_count: formData.error_count,
-        passed_minimum: formData.passed_minimum,
+        error_count: formData.has_new_memorization ? formData.error_count : null,
+        passed_minimum: formData.has_new_memorization && formData.passed_minimum,
         has_review: formData.has_review,
-        review_juz: formData.review_juz,
-        partial_review_juz: formData.partial_review_juz,
-        partial_review_pages: formData.partial_review_pages,
-        passed_review_minimum: formData.passed_review_minimum,
+        review_juz: formData.has_review ? formData.review_juz : [],
+        partial_review_juz: formData.has_review ? formData.partial_review_juz : null,
+        partial_review_pages: formData.has_review ? formData.partial_review_pages : 0,
+        passed_review_minimum: formData.has_review && formData.passed_review_minimum,
         notes: formData.notes
       };
       
@@ -815,6 +816,7 @@ const RecitationsNew = () => {
               </div>
             )}
 
+            <p className="text-xs text-slate-400" data-testid="rec-independent-hint">أشّر على ما سمّعه الطالب فقط: حفظ جديد وحده، أو مراجعة وحدها، أو الاثنين.</p>
             {/* حفظ جديد */}
             <div className="space-y-4">
               <div className="flex items-center gap-3">

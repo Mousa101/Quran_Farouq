@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Users, Trophy, Calendar, Bell, BookOpen, UserCheck, FileText, UsersRound, Star,
   GraduationCap, ClipboardList, UserCog, UserPlus, BookMarked, CalendarDays, TrendingUp, DollarSign,
   BookText, Award, Settings, BarChart3, AlertTriangle, Shield, Table2, Megaphone, MessageSquare,
-  BookUser, SlidersHorizontal, FolderOpen, ClipboardCheck, ShieldCheck, LayoutGrid, PhoneCall,
+  BookUser, SlidersHorizontal, FolderOpen, ClipboardCheck, ShieldCheck, LayoutGrid, PhoneCall, Eye,
 } from 'lucide-react';
 
 // روابط القائمة الجانبية لكل دور. المدير يتحكم في إظهار روابط المشرف والطالب
@@ -40,10 +40,12 @@ export const NAV_ITEMS = {
     { to: '/notifications', icon: Bell, label: 'الإشعارات' },
     { to: '/competitions', icon: Trophy, label: 'مرشّحو المسابقات' },
     { to: '/technical-supervision', icon: FolderOpen, label: 'ملف الإشراف الفني' },
+    { to: '/lesson-observations', icon: Eye, label: 'متابعة الدروس' },
   ],
   sheikh: [
     { to: '/dashboard', icon: LayoutDashboard, label: 'الرئيسية' },
     { to: '/my-tasks', icon: ClipboardCheck, label: 'مهامي' },
+    { to: '/lesson-observations', icon: Eye, label: 'زيارات الدروس' },
     { to: '/groups', icon: UsersRound, label: 'مجموعاتي' },
     { to: '/groups-overview', icon: LayoutGrid, label: 'نظرة عامة على المجموعات' },
     { to: '/parent-contacts', icon: PhoneCall, label: 'ملف التواصل' },

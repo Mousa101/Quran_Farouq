@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
-import { FolderOpen, Trophy, Star, BookOpen, ChevronLeft } from 'lucide-react';
+import { FolderOpen, Trophy, Star, BookOpen, ChevronLeft, Eye } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -34,11 +34,16 @@ const TechnicalSupervision = () => {
       to: '/technical-supervision/tajweed', icon: BookOpen, color: 'emerald', label: 'ملف التلاوة والتجويد',
       hint: summary ? `${summary.tajweed} مسجَّل في ${summary.tajweed_levels.filter((l) => l.count).length} مستوى` : '',
     },
+    {
+      to: '/lesson-observations', icon: Eye, color: 'sky', label: 'متابعة الدروس',
+      hint: 'زيارات صفية للحلقات: تقييم بالمعايير، توصيات، ومتابعة',
+    },
   ];
   const tones = {
     amber: 'bg-amber-500/20 text-amber-400',
     cyan: 'bg-cyan-500/20 text-cyan-400',
     emerald: 'bg-emerald-500/20 text-emerald-400',
+    sky: 'bg-sky-500/20 text-sky-400',
   };
 
   return (

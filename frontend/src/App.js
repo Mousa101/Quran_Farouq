@@ -70,6 +70,7 @@ import MyTasks from './pages/MyTasks';
 import GroupsOverview from './pages/GroupsOverview';
 import ParentContacts from './pages/ParentContacts';
 import AssistantRecording from './pages/AssistantRecording';
+import LessonObservations from './pages/LessonObservations';
 import { hiddenPathsFor } from './lib/navItems';
 import { ROLE_SLUGS, loginPathFor, registerPathFor, lastLoginPath } from './lib/authRoutes';
 import './App.css';
@@ -422,6 +423,17 @@ function AppRoutes() {
           <ProtectedRoute allow={['student']}>
             <Layout>
               <AssistantRecording />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/lesson-observations"
+        element={
+          <ProtectedRoute allow={['admin', 'sheikh']}>
+            <Layout>
+              <LessonObservations />
             </Layout>
           </ProtectedRoute>
         }

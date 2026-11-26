@@ -13,6 +13,8 @@ import {
   FolderOpen, Plus, Upload, Download, Trash2, Edit, Search, ArrowRight, Trophy, Link2, FileSpreadsheet, Loader2,
 } from 'lucide-react';
 import StudentLink from '../components/StudentLink';
+import ParticipantOrigin, { originText } from '../components/ParticipantOrigin';
+import { formatDate as fmtDate } from '../lib/utils';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -25,7 +27,7 @@ const STATUS_FILTERS = [
   { id: 'pending', label: 'بلا نتيجة' },
 ];
 
-const emptyRow = { student_name: '', level: '', score: '', passed: 'auto', notes: '', phone: '', residence: '', national_id: '' };
+const emptyRow = { student_name: '', level: '', score: '', passed: 'auto', notes: '', phone: '', residence: '', national_id: '', competition_date: '', source: '', group_id: '' };
 
 // ملف المسابقة السنوية: السنوات ← كشف كل سنة (الاسم، المستوى، العلامة، النتيجة) مع تصفية واستيراد وتصدير
 const AnnualCompetition = () => {
@@ -116,6 +118,9 @@ const AnnualCompetition = () => {
       phone: r.phone || null,
       residence: r.residence || null,
       national_id: r.national_id || null,
+      competition_date: r.competition_date || null,
+      source: r.source || null,
+      group_id: r.source === 'center' ? (r.group_id || null) : null,
     };
     setBusy(true);
     try {
@@ -298,6 +303,8 @@ const AnnualCompetition = () => {
                     <th className="p-2 text-right">رقم التلفون</th>
                     <th className="p-2 text-right">السكن</th>
                     <th className="p-2 text-right">الرقم الوطني أو المرجعي</th>
+                    <th className="p-2 text-right">التاريخ</th>
+                    <th className="p-2 text-right">المشارك</th>
                     <th className="p-2 text-right">الربط بالتقييم</th>
                     <th className="p-2 text-right">ملاحظات</th>
                     <th className="p-2" />
@@ -305,7 +312,7 @@ const AnnualCompetition = () => {
                 </thead>
                 <tbody>
                   {rows.length === 0 && (
-                    <tr><td colSpan={11} className={`text-center py-8 ${muted}`}>لا توجد أسماء</td></tr>
+                    <tr><td colSpan={13} className={`text-center py-8 ${muted}`}>لا توجد أسماء</td></tr>
                   )}
                   {rows.map((r, i) => (
                     <tr key={r.id} className={`border-b ${isDark ? 'border-white/5' : 'border-slate-100'}`} data-testid={`participant-row-${r.id}`}>
@@ -319,6 +326,8 @@ const AnnualCompetition = () => {
                       <td className={`p-2 ${muted}`} dir="ltr">{r.phone || '—'}</td>
                       <td className={`p-2 ${muted}`}>{r.residence || '—'}</td>
                       <td className={`p-2 ${muted}`} dir="ltr">{r.national_id || '—'}</td>
+                      <td className={`p-2 whitespace-nowrap ${muted}`}>{r.competition_date ? fmtDate(r.competition_date) : '—'}</td>
+                      <td className={`p-2 text-xs whitespace-nowrap ${r.source === 'community' ? 'text-amber-500' : 'text-sky-400'}`} data-testid="participant-origin">{originText(r)}</td>
                       <td className="p-2">
                         {r.linked ? (
                           <span className="flex items-center gap-1 text-xs text-sky-400">
@@ -338,6 +347,7 @@ const AnnualCompetition = () => {
                               id: r.id, student_name: r.student_name, level: r.level || '', score: r.score ?? '',
                               passed: r.passed === true ? 'passed' : r.passed === false ? 'failed' : 'auto', notes: r.notes || '',
                               phone: r.phone || '', residence: r.residence || '', national_id: r.national_id || '',
+                              competition_date: r.competition_date || '', source: r.source || '', group_id: r.group_id || '',
                             })}>
                             <Edit className="w-4 h-4" />
                           </Button>
@@ -425,6 +435,11 @@ const AnnualCompetition = () => {
                 <Input value={rowDialog.national_id} onChange={(e) => setRowDialog({ ...rowDialog, national_id: e.target.value })} className={field} dir="ltr" />
               </div>
               <div className="col-span-2">
+                <Label className={muted}>تاريخ المسابقة</Label>
+                <Input type="date" value={rowDialog.competition_date} onChange={(e) => setRowDialog({ ...rowDialog, competition_date: e.target.value })} className={field} />
+              </div>
+              <ParticipantOrigin value={rowDialog} onChange={setRowDialog} isDark={isDark} muted={muted} />
+              <div className="col-span-2">
                 <Label className={muted}>ملاحظات</Label>
                 <Input value={rowDialog.notes} onChange={(e) => setRowDialog({ ...rowDialog, notes: e.target.value })} className={field} />
               </div>
@@ -447,7 +462,7 @@ const AnnualCompetition = () => {
           </DialogHeader>
           <div className="space-y-3 mt-2 text-sm">
             <p className={muted}>
-              ملف Excel (xlsx) بالأعمدة بالترتيب: <b>اسم المشارك</b>، المستوى، العلامة، رقم التلفون، السكن، الرقم الوطني أو المرجعي. تُحسب النتيجة من العلامة، والصف الذي بلا علامة يبقى بلا نتيجة.
+              ملف Excel (xlsx) بالأعمدة بالترتيب: <b>اسم المشارك</b>، المستوى، العلامة، رقم التلفون، السكن، الرقم الوطني أو المرجعي، التاريخ، المصدر (طالب في المركز / من المجتمع المحلي)، المجموعة. تُحسب النتيجة من العلامة، والصف الذي بلا علامة يبقى بلا نتيجة.
             </p>
             <Button variant="outline" size="sm" onClick={() => download('/annual-competition/template', 'annual_competition_template.xlsx')} className={isDark ? 'border-slate-700' : ''}>
               <Download className="w-4 h-4 ml-1" />تنزيل نموذج فارغ
