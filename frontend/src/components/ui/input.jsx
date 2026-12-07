@@ -35,7 +35,7 @@ const DateInput = React.forwardRef(({ className, value, defaultValue, onChange, 
         aria-hidden="true"
         className={cn(
           "pointer-events-none absolute inset-y-0 right-3 flex items-center text-base md:text-sm",
-          text ? colorCls : "text-muted-foreground opacity-70"
+          text ? (colorCls || "text-foreground") : "text-muted-foreground opacity-70"
         )}
         dir="ltr"
       >

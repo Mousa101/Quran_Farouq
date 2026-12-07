@@ -9,3 +9,11 @@ root.render(
     <App />
   </React.StrictMode>,
 );
+
+// تطبيق قابل للتثبيت (PWA). العامل يجلب من الشبكة أولًا دائمًا فلا يعرض نسخة قديمة؛
+// لا نسجّله على localhost حتى لا يتدخل في التطوير المحلي.
+if ("serviceWorker" in navigator && !["localhost", "127.0.0.1"].includes(window.location.hostname)) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/service-worker.js").catch(() => {});
+  });
+}

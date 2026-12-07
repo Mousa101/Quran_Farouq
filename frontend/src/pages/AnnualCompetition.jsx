@@ -334,6 +334,7 @@ const AnnualCompetition = () => {
                             <Link2 className="w-3 h-3" />
                             {r.group_name || 'بدون مجموعة'}
                             {r.assessment_competition_juz?.length > 0 && ` · أجزاء التقييم: ${r.assessment_competition_juz.join('، ')}`}
+                            {r.admin_mufassal && <span className="text-amber-400" data-testid="annual-admin-mufassal"> · المفصّل الإداري {r.admin_mufassal.juz} أجزاء</span>}
                           </span>
                         ) : (
                           <span className={`text-xs ${muted}`}>غير مرتبط بحساب</span>

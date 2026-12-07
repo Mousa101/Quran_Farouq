@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Users, Trophy, Calendar, Bell, BookOpen, UserCheck, FileText, UsersRound, Star,
   GraduationCap, ClipboardList, UserCog, UserPlus, BookMarked, CalendarDays, TrendingUp, DollarSign,
   BookText, Award, Settings, BarChart3, AlertTriangle, Shield, Table2, Megaphone, MessageSquare,
-  BookUser, SlidersHorizontal, FolderOpen, ClipboardCheck, ShieldCheck, LayoutGrid, PhoneCall, Eye,
+  BookUser, SlidersHorizontal, FolderOpen, ClipboardCheck, ShieldCheck, LayoutGrid, PhoneCall, Eye, FileBarChart,
 } from 'lucide-react';
 
 // روابط القائمة الجانبية لكل دور. المدير يتحكم في إظهار روابط المشرف والطالب
@@ -17,6 +17,7 @@ export const NAV_ITEMS = {
     { to: '/student-management', icon: GraduationCap, label: 'إدارة الطلاب' },
     { to: '/group-management', icon: UsersRound, label: 'إدارة المجموعات' },
     { to: '/groups-overview', icon: LayoutGrid, label: 'نظرة عامة على المجموعات' },
+    { to: '/group-report', icon: FileBarChart, label: 'تقرير الشعبة' },
     { to: '/parent-contacts', icon: PhoneCall, label: 'ملف التواصل' },
     { to: '/pending-students', icon: UserPlus, label: 'طلبات التسجيل' },
     { to: '/attendance', icon: UserCheck, label: 'تسجيل الحضور' },
@@ -48,6 +49,7 @@ export const NAV_ITEMS = {
     { to: '/lesson-observations', icon: Eye, label: 'زيارات الدروس' },
     { to: '/groups', icon: UsersRound, label: 'مجموعاتي' },
     { to: '/groups-overview', icon: LayoutGrid, label: 'نظرة عامة على المجموعات' },
+    { to: '/group-report', icon: FileBarChart, label: 'تقرير الشعبة' },
     { to: '/parent-contacts', icon: PhoneCall, label: 'ملف التواصل' },
     { to: '/initial-assessment', icon: ClipboardList, label: 'تقييم الطلاب الجدد' },
     { to: '/attendance', icon: UserCheck, label: 'الحضور' },

@@ -35,6 +35,10 @@ const TechnicalSupervision = () => {
       hint: summary ? `${summary.tajweed} مسجَّل في ${summary.tajweed_levels.filter((l) => l.count).length} مستوى` : '',
     },
     {
+      to: '/technical-supervision/mufassal', icon: BookOpen, color: 'amber', label: 'ملف المفصّل الإداري',
+      hint: summary ? `${summary.mufassal || 0} مسجَّل في ${(summary.mufassal_levels || []).filter((l) => l.count).length} مستوى` : '',
+    },
+    {
       to: '/lesson-observations', icon: Eye, color: 'sky', label: 'متابعة الدروس',
       hint: 'زيارات صفية للحلقات: تقييم بالمعايير، توصيات، ومتابعة',
     },

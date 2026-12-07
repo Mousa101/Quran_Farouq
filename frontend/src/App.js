@@ -71,6 +71,8 @@ import GroupsOverview from './pages/GroupsOverview';
 import ParentContacts from './pages/ParentContacts';
 import AssistantRecording from './pages/AssistantRecording';
 import LessonObservations from './pages/LessonObservations';
+import InstallAppBanner from './components/InstallAppBanner';
+import GroupReport from './pages/GroupReport';
 import { hiddenPathsFor } from './lib/navItems';
 import { ROLE_SLUGS, loginPathFor, registerPathFor, lastLoginPath } from './lib/authRoutes';
 import './App.css';
@@ -137,6 +139,7 @@ const Layout = ({ children }) => {
         {children}
       </main>
       <ChatWidget />
+      <InstallAppBanner />
     </div>
   );
 };
@@ -440,6 +443,17 @@ function AppRoutes() {
       />
 
       <Route
+        path="/group-report"
+        element={
+          <ProtectedRoute allow={['admin', 'sheikh']}>
+            <Layout>
+              <GroupReport />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
         path="/parent-contacts"
         element={
           <ProtectedRoute allow={['admin', 'sheikh']}>
@@ -516,6 +530,16 @@ function AppRoutes() {
         }
       />
 
+      <Route
+        path="/technical-supervision/mufassal"
+        element={
+          <ProtectedRoute allow={['admin']}>
+            <Layout>
+              <SupervisionFile kind="mufassal" />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/technical-supervision/tajweed"
         element={

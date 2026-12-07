@@ -612,6 +612,7 @@ ASSISTANT_RULES = [
     ("/reports/groups-overview", ("groups", "attendance", "recitations", "statistics"), ()),
     ("/parent-contacts", ("students",), ()),
     ("/lesson-observations", ("sheikhs",), ()),
+    ("/reports/group-report", ("statistics", "groups"), ()),
 ]
 # متاحة لأي مدير مساعد (حسابه الشخصي + الصفحة الرئيسية)
 ASSISTANT_OPEN = ("/auth/me", "/auth/login", "/users/me", "/notifications", "/health",
@@ -2238,7 +2239,7 @@ CRITERION_LABELS = {
     "accuracy": "دقة التسميع",
     "attendance": "نسبة الحضور",
     "points": "مجموع النقاط",
-    "tests": "اجتياز الاختبارات",
+    "tests": "اجتياز الاختبارات (المفصّل الإداري)",
 }
 
 
@@ -2272,7 +2273,7 @@ def student_memorized_prev_juz(student):
     )
 
 
-def compute_student_metrics(student, recitations, attendance, points):
+def compute_student_metrics(student, recitations, attendance, points, admin_mufassal=None):
     """يحسب مقاييس الطالب المستخدمة في معايير المسابقة."""
     prev_juz = student_memorized_prev_juz(student)
     prev_pages = student.get("previous_memorization_pages") or 0
@@ -2301,7 +2302,7 @@ def compute_student_metrics(student, recitations, attendance, points):
     attendance_rate = round(present / total_att * 100, 1) if total_att else 0.0
 
     weak_count = len(student.get("weak_juz") or [])
-    tests_passed = bool(student.get("administrative_test_juz"))
+    tests_passed = bool(student.get("administrative_test_juz")) or bool(admin_mufassal)
 
     return {
         "age": _age_from_birthdate(student.get("birth_date")),
@@ -2312,6 +2313,7 @@ def compute_student_metrics(student, recitations, attendance, points):
         "attendance_rate": attendance_rate,
         "points": points or 0,
         "tests_passed": tests_passed,
+        "admin_mufassal_juz": (admin_mufassal or {}).get("juz") or len(student.get("administrative_test_juz") or []),
     }
 
 
@@ -2389,7 +2391,9 @@ def score_student(criteria, m):
     c = criteria.get("tests")
     if c and c.get("enabled"):
         val = m["tests_passed"]
-        add("tests", 1.0 if val else 0.0, "اجتاز" if val else "لم يجتز", "مطلوب", c)
+        label = (f"اجتاز (المفصّل الإداري {m['admin_mufassal_juz']} أجزاء)" if val and m.get("admin_mufassal_juz")
+                 else "اجتاز" if val else "لم يجتز")
+        add("tests", 1.0 if val else 0.0, label, "مطلوب", c)
 
     match = round(100 * earned / total_w, 1) if total_w > 0 else 0.0
     return match, eligible, breakdown
@@ -2429,8 +2433,10 @@ async def compute_candidates(competition, group_id=None, term_id=None):
 
     group_names = {}
     candidates = []
+    adm = await admin_mufassal_by_student(sids)
     for s in students:
-        m = compute_student_metrics(s, rec_by.get(s["id"], []), att_by.get(s["id"], []), pts_by.get(s["id"], 0))
+        m = compute_student_metrics(s, rec_by.get(s["id"], []), att_by.get(s["id"], []), pts_by.get(s["id"], 0),
+                                    adm.get(s["id"]))
         match, eligible, breakdown = score_student(criteria, m)
         gid = s.get("group_id")
         if gid and gid not in group_names:
@@ -12016,8 +12022,10 @@ async def annual_competition_list(year: int, status: Optional[str] = None, searc
         {"_id": 0, "id": 1, "group_id": 1, "annual_competition": 1, "annual_competition_juz": 1, "tajweed_level": 1}
     ).to_list(5000)}
     groups = {g["id"]: g["name"] for g in await db.groups.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(3000)}
+    adm = await admin_mufassal_by_student(sids)
     for r in rows:
         s = students.get(r.get("student_id"))
+        r["admin_mufassal"] = adm.get(r.get("student_id"))
         r["linked"] = bool(s)
         r["group_name"] = groups.get(r.get("group_id") or (s.get("group_id") if s else None))
         r["assessment_competition_juz"] = (s.get("annual_competition_juz") or []) if s and s.get("annual_competition") else []
@@ -12382,7 +12390,9 @@ async def student_annual_competition(student_id: str, current_user: dict = Depen
 # المسابقة السنوية لها ملفها الخاص (annual_competition). هنا سجلّان بنفس الشكل:
 # كل سجل لشخص (طالب في المركز أو من خارجه) مع ما حصل عليه، وتاريخه، ومكانه.
 
-SUPERVISION_KINDS = {"young_hafiz": "الحافظ الصغير", "tajweed": "التلاوة والتجويد"}
+SUPERVISION_KINDS = {"young_hafiz": "الحافظ الصغير", "tajweed": "التلاوة والتجويد", "mufassal": "المفصّل الإداري"}
+MUFASSAL_ADMIN_PLACE = "إدارة المركز"   # الاختبار الإداري يكون غالبًا من إدارة المركز
+MUFASSAL_LEVELS = ["5 أجزاء", "10 أجزاء", "15 جزءًا", "20 جزءًا", "25 جزءًا", "30 جزءًا"]
 TAJWEED_LEVELS = ["تلاوة عامة", "تمهيدية", "متوسطة", "متقدمة", "إجازة", "اتقان", "سند غيبي", "روايات أخرى"]
 TAJWEED_UNSET_LEVEL = "بلا مستوى"       # صفوف ملف Excel التي بلا مستوى
 YOUNG_HAFIZ_MIN_JUZ = 3                 # حفظ 3 أجزاء على الأقل
@@ -12431,6 +12441,10 @@ async def _supervision_doc(data: SupervisionRecord, students_by_name: Optional[d
     student_id = data.student_id or (students_by_name if students_by_name is not None
                                      else await _students_by_norm_name()).get(_norm_ar_name(name))
     source, group_id = await _participant_source(data.source, data.group_id, student_id)
+    if data.kind == "mufassal":
+        if not (data.place or "").strip():
+            data.place = MUFASSAL_ADMIN_PLACE
+        data.level = _mufassal_level(data.level) if data.level else data.level
     return {
         "source": source,
         "group_id": group_id,
@@ -12468,7 +12482,30 @@ def _tajweed_level(level: Optional[str]) -> str:
     return " ".join(level.split())
 
 
+def _mufassal_level(level: Optional[str]) -> Optional[str]:
+    """«10 اجزاء» أو «10» أو «عشرة أجزاء» إلى مستوى من قائمة المفصّل إن أمكن."""
+    text = (level or "").strip()
+    if not text:
+        return None
+    import re as _re
+    m = _re.search(r"\d+", text)
+    if m:
+        n = int(m.group())
+        for lv in MUFASSAL_LEVELS:
+            if lv.startswith(f"{n} "):
+                return lv
+    return " ".join(text.split())
+
+
 def _parse_supervision_xlsx(content: bytes, kind: str, default_level: Optional[str]) -> List[dict]:
+    if kind == "mufassal":
+        rows = []
+        for c in _parse_xlsx_table(content, PARTICIPANT_IMPORT_HEADERS, PARTICIPANT_IMPORT_ORDER):
+            fields = _participant_fields(c)
+            rows.append({"kind": kind, "full_name": str(c["student_name"]).strip(), **fields,
+                         "level": default_level or _mufassal_level(fields["level"]),
+                         "overall_passed": _cell_result(c.get("result")), **_origin_fields(c)})
+        return rows
     if kind == "young_hafiz":
         rows = []
         for c in _parse_xlsx_table(content, PARTICIPANT_IMPORT_HEADERS, PARTICIPANT_IMPORT_ORDER):
@@ -12517,7 +12554,7 @@ async def supervision_import(kind: str, level: Optional[str] = None, replace: bo
         await db.supervision_records.delete_many(q)
 
     def record_key(r):
-        return (_norm_ar_name(r["full_name"]), r.get("level") if kind == "tajweed" else None)
+        return (_norm_ar_name(r["full_name"]), r.get("level") if kind in ("tajweed", "mufassal") else None)
 
     existing = {record_key(r): r["id"] for r in await db.supervision_records.find(
         q, {"_id": 0, "id": 1, "full_name": 1, "level": 1}).to_list(5000)}
@@ -12552,6 +12589,10 @@ async def supervision_template(kind: str, current_user: dict = Depends(get_curre
     ensure_role(current_user, "admin", "فقط المدير يمكنه الوصول")
     if kind == "tajweed":
         return await _import_template(TAJWEED_TEMPLATE_COLUMNS, TAJWEED_TEMPLATE_SAMPLE, "tajweed_template.xlsx")
+    if kind == "mufassal":
+        cols = PARTICIPANT_TEMPLATE_COLUMNS[:3] + ['النتيجة'] + PARTICIPANT_TEMPLATE_COLUMNS[3:]
+        sample = ['محمد أحمد علي', '10 أجزاء', 88, 'ناجح'] + PARTICIPANT_TEMPLATE_SAMPLE[3:]
+        return await _import_template(cols, sample, "mufassal_template.xlsx")
     return await _import_template(PARTICIPANT_TEMPLATE_COLUMNS, PARTICIPANT_TEMPLATE_SAMPLE, "young_hafiz_template.xlsx")
 
 
@@ -12560,9 +12601,12 @@ async def supervision_summary(current_user: dict = Depends(get_current_user)):
     """أعداد ملفات الإشراف الفني (لبطاقات الصفحة الرئيسية للملف)."""
     ensure_role(current_user, "admin", "فقط المدير يمكنه الوصول")
     by_level = {lvl: 0 for lvl in TAJWEED_LEVELS}
-    counts = {"young_hafiz": 0, "tajweed": 0}
+    counts = {"young_hafiz": 0, "tajweed": 0, "mufassal": 0}
+    by_mufassal = {lvl: 0 for lvl in MUFASSAL_LEVELS}
     async for r in db.supervision_records.find({}, {"_id": 0, "kind": 1, "level": 1}):
         counts[r["kind"]] = counts.get(r["kind"], 0) + 1
+        if r["kind"] == "mufassal" and r.get("level"):
+            by_mufassal[r["level"]] = by_mufassal.get(r["level"], 0) + 1
         if r["kind"] == "tajweed" and r.get("level"):
             # مستويات الملفات المستوردة التي خارج القائمة تظهر ببطاقات خاصة بها
             by_level[r["level"]] = by_level.get(r["level"], 0) + 1
@@ -12570,6 +12614,8 @@ async def supervision_summary(current_user: dict = Depends(get_current_user)):
         "young_hafiz": counts["young_hafiz"],
         "tajweed": counts["tajweed"],
         "tajweed_levels": [{"level": k, "count": v} for k, v in by_level.items()],
+        "mufassal": counts["mufassal"],
+        "mufassal_levels": [{"level": k, "count": v} for k, v in by_mufassal.items()],
         "annual_competition": {
             "total": await db.annual_competition.count_documents({}),
             "years": len(await db.annual_competition.distinct("year")),
@@ -14071,6 +14117,230 @@ async def delete_observation(obs_id: str, current_user: dict = Depends(get_curre
     await db.lesson_observations.delete_one({"id": obs_id})
     await log_admin_action(current_user, "delete_observation", "lesson_observation", obs_id, obs.get("date"))
     return {"message": "تم حذف الزيارة"}
+
+
+# ============== تقرير الشعبة (المجموعة): الصلاة + الجلوس مع القرآن + الدوام ==============
+async def _group_report_data(group_id: str, date_from: str, date_to: str, current_user: dict) -> dict:
+    ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    group = await db.groups.find_one({"id": group_id}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="المجموعة غير موجودة")
+    if current_user["role"] == "sheikh" and current_user["user_id"] not in group_sheikh_ids(group):
+        raise HTTPException(status_code=403, detail="هذه المجموعة ليست من مجموعاتك")
+    d0 = _valid_date(date_from, "تاريخ البداية")
+    d1 = _valid_date(date_to, "تاريخ النهاية")
+    if not d0 or not d1 or d0 > d1:
+        raise HTTPException(status_code=400, detail="حدّد فترة صحيحة (من … إلى)")
+    from datetime import timedelta
+    start = datetime.strptime(d0, "%Y-%m-%d").date()
+    end = datetime.strptime(d1, "%Y-%m-%d").date()
+    # الأسابيع تبدأ السبت: أسابيع الفترة = كل سبت يقع بدايةً لأسبوع يتقاطع مع الفترة
+    first_sat = start - timedelta(days=(start.weekday() + 2) % 7)
+    weeks = []
+    w = first_sat
+    while w <= end:
+        weeks.append(w.isoformat())
+        w += timedelta(days=7)
+    n_weeks = len(weeks)
+
+    students = await db.users.find({"role": "student", "group_id": group_id},
+                                   {"_id": 0, "id": 1, "name": 1}).sort("name", 1).to_list(1000)
+    sids = [s["id"] for s in students]
+    sheets = await db.tracking_sheets.find({"student_id": {"$in": sids}, "week_start": {"$in": weeks}},
+                                           {"_id": 0, "student_id": 1, "week_start": 1, "data": 1}).to_list(50000)
+    atts = await db.attendance.find({"student_id": {"$in": sids}, "date": {"$gte": d0, "$lte": d1}},
+                                    {"_id": 0, "student_id": 1, "status": 1, "date": 1}).to_list(100000)
+    lesson_dates = sorted({a["date"] for a in atts})
+
+    by_sheet: Dict[str, list] = {}
+    for sh in sheets:
+        by_sheet.setdefault(sh["student_id"], []).append(sh)
+    by_att: Dict[str, list] = {}
+    for a in atts:
+        by_att.setdefault(a["student_id"], []).append(a)
+
+    def pct(a, b):
+        return round(a / b * 100) if b else None
+
+    rows = []
+    for s in students:
+        shs = by_sheet.get(s["id"], [])
+        prayers = sitting = 0
+        for sh in shs:
+            p, q = _sheet_prayers_sitting(sh)
+            prayers += p
+            sitting += q
+        al = by_att.get(s["id"], [])
+        present = sum(1 for a in al if a.get("status") == "present")
+        absent = sum(1 for a in al if a.get("status") == "absent")
+        excused = sum(1 for a in al if a.get("status") == "excused")
+        rows.append({
+            "student_id": s["id"], "name": s.get("name") or "",
+            "sheets": len(shs),
+            "prayers": prayers, "prayers_max": n_weeks * TRACKING_PRAYERS_MAX,
+            "prayers_pct": pct(prayers, n_weeks * TRACKING_PRAYERS_MAX),
+            "sitting_days": sitting, "sitting_max": n_weeks * SITTING_DAYS_MAX,
+            "sitting_pct": pct(sitting, n_weeks * SITTING_DAYS_MAX),
+            "present": present, "absent": absent, "excused": excused,
+            "attendance_days": len(lesson_dates),
+            "attendance_pct": pct(present, len(lesson_dates)),
+        })
+
+    def avg(key):
+        vals = [r[key] for r in rows if r[key] is not None]
+        return round(sum(vals) / len(vals)) if vals else None
+
+    return {
+        "group": {"id": group["id"], "name": group.get("name"), "sheikhs": await group_sheikh_names_str(group)},
+        "date_from": d0, "date_to": d1, "weeks": n_weeks, "lesson_days": len(lesson_dates),
+        "summary": {
+            "students": len(rows),
+            "sheets_submitted": sum(r["sheets"] for r in rows),
+            "sheets_expected": n_weeks * len(rows),
+            "prayers_pct": avg("prayers_pct"),
+            "sitting_pct": avg("sitting_pct"),
+            "attendance_pct": avg("attendance_pct"),
+        },
+        "rows": rows,
+    }
+
+
+@api_router.get("/reports/group-report")
+async def group_report(group_id: str, date_from: str, date_to: str, current_user: dict = Depends(get_current_user)):
+    """تقرير الشعبة لفترة: لكل طالب الصلوات والجلوس مع القرآن (من ورق المتابعة) والدوام (من الحضور)، ومتوسطات الشعبة."""
+    return await _group_report_data(group_id, date_from, date_to, current_user)
+
+
+@api_router.get("/reports/group-report/export")
+async def group_report_export(group_id: str, date_from: str, date_to: str, current_user: dict = Depends(get_current_user)):
+    data = await _group_report_data(group_id, date_from, date_to, current_user)
+    output = io.BytesIO()
+    wb = xlsxwriter.Workbook(output, {'in_memory': True})
+    title_f = wb.add_format({'bold': True, 'font_size': 14, 'align': 'center', 'bg_color': '#0d9488', 'font_color': 'white'})
+    sub_f = wb.add_format({'align': 'center', 'font_color': '#334155'})
+    head_f = wb.add_format({'bold': True, 'bg_color': '#1e3a5f', 'font_color': 'white', 'border': 1, 'align': 'center', 'text_wrap': True})
+    cell_f = wb.add_format({'border': 1, 'align': 'center'})
+    name_f = wb.add_format({'border': 1, 'align': 'right'})
+    pct_f = wb.add_format({'border': 1, 'align': 'center', 'bold': True})
+    total_f = wb.add_format({'border': 1, 'align': 'center', 'bold': True, 'bg_color': '#e2e8f0'})
+    sh = wb.add_worksheet('تقرير الشعبة')
+    sh.right_to_left()
+    g = data["group"]
+    sh.merge_range('A1:L1', f'تقرير الشعبة — {g["name"]}', title_f)
+    sh.merge_range('A2:L2', f'المشرف: {g["sheikhs"]} · الفترة: {_dmy(data["date_from"])} — {_dmy(data["date_to"])} · '
+                            f'{data["weeks"]} أسبوع · {data["lesson_days"]} يوم دوام', sub_f)
+    heads = ['#', 'الطالب', 'أوراق المتابعة', 'الصلوات', 'من أصل', 'نسبة الصلاة %',
+             'أيام الجلوس مع القرآن', 'من أصل', 'نسبة الجلوس %', 'حاضر', 'غائب / معذور', 'نسبة الدوام %']
+    for c, h in enumerate(heads):
+        sh.write(3, c, h, head_f)
+    for i, r in enumerate(data["rows"], 1):
+        row = 3 + i
+        sh.write(row, 0, i, cell_f)
+        sh.write(row, 1, r["name"], name_f)
+        sh.write_row(row, 2, [f'{r["sheets"]}/{data["weeks"]}', r["prayers"], r["prayers_max"]], cell_f)
+        sh.write(row, 5, r["prayers_pct"] if r["prayers_pct"] is not None else '—', pct_f)
+        sh.write_row(row, 6, [r["sitting_days"], r["sitting_max"]], cell_f)
+        sh.write(row, 8, r["sitting_pct"] if r["sitting_pct"] is not None else '—', pct_f)
+        sh.write_row(row, 9, [r["present"], f'{r["absent"]} / {r["excused"]}'], cell_f)
+        sh.write(row, 11, r["attendance_pct"] if r["attendance_pct"] is not None else '—', pct_f)
+    last = 4 + len(data["rows"])
+    s = data["summary"]
+    sh.merge_range(last, 0, last, 1, 'متوسط الشعبة', total_f)
+    sh.write(last, 2, f'{s["sheets_submitted"]}/{s["sheets_expected"]}', total_f)
+    sh.write_row(last, 3, ['', ''], total_f)
+    sh.write(last, 5, s["prayers_pct"] if s["prayers_pct"] is not None else '—', total_f)
+    sh.write_row(last, 6, ['', ''], total_f)
+    sh.write(last, 8, s["sitting_pct"] if s["sitting_pct"] is not None else '—', total_f)
+    sh.write_row(last, 9, ['', ''], total_f)
+    sh.write(last, 11, s["attendance_pct"] if s["attendance_pct"] is not None else '—', total_f)
+    sh.set_column('A:A', 5)
+    sh.set_column('B:B', 26)
+    sh.set_column('C:L', 12)
+    sh.set_row(3, 32)
+    wb.close()
+    return _xlsx_response(output, f"group_report_{data['date_from']}_{data['date_to']}.xlsx")
+
+
+# ============== المفصّل الإداري: الربط بتقييم الطلاب والمسابقات ==============
+# نوعان من اختبار المفصّل: إشرافي (من مشرف المجموعة) وإداري (من إدارة المركز).
+# ملف «المفصّل الإداري» في الإشراف الفني للإداري فقط، ويُستورد من تقييم الطلاب:
+# الأجزاء «المختبَرة إداريًا» في التقييم (مضاعفات 5) = مستوى الاختبار الإداري.
+
+def _mufassal_level_number(level: Optional[str]) -> int:
+    import re as _re
+    m = _re.search(r"\d+", level or "")
+    return int(m.group()) if m else 0
+
+
+async def admin_mufassal_by_student(student_ids: List[str]) -> Dict[str, dict]:
+    """أعلى مستوى ناجح في المفصّل الإداري لكل طالب (من الملف أو من تقييمه)."""
+    out: Dict[str, dict] = {}
+    async for r in db.supervision_records.find(
+            {"kind": "mufassal", "student_id": {"$in": student_ids}, "overall_passed": {"$ne": False}},
+            {"_id": 0, "student_id": 1, "level": 1, "obtained_date": 1, "score": 1}):
+        n = _mufassal_level_number(r.get("level"))
+        if n and n > out.get(r["student_id"], {}).get("juz", 0):
+            out[r["student_id"]] = {"juz": n, "level": r.get("level"), "date": r.get("obtained_date"),
+                                    "score": r.get("score"), "source": "file"}
+    async for st in db.users.find({"id": {"$in": student_ids}, "administrative_test_juz.0": {"$exists": True}},
+                                  {"_id": 0, "id": 1, "administrative_test_juz": 1, "last_assessment_date": 1}):
+        n = len(st.get("administrative_test_juz") or [])
+        if n in (5, 10, 15, 20, 25, 30) and n > out.get(st["id"], {}).get("juz", 0):
+            out[st["id"]] = {"juz": n, "level": _mufassal_level(str(n)), "date": (st.get("last_assessment_date") or "")[:10] or None,
+                             "score": None, "source": "assessment"}
+    return out
+
+
+@api_router.get("/supervision/mufassal/from-assessments")
+async def mufassal_from_assessments(current_user: dict = Depends(get_current_user)):
+    """الطلاب الذين سُجّل في تقييمهم أنهم اختُبروا في المفصّل الإداري — لإضافتهم إلى الملف."""
+    ensure_role(current_user, "admin", "فقط المدير يمكنه الوصول")
+    students = await db.users.find(
+        {"role": "student", "administrative_test_juz.0": {"$exists": True}},
+        {"_id": 0, "id": 1, "name": 1, "group_id": 1, "administrative_test_juz": 1, "last_assessment_date": 1}
+    ).sort("name", 1).to_list(5000)
+    groups = {g["id"]: g["name"] for g in await db.groups.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(3000)}
+    recorded = {(r.get("student_id"), r.get("level")) for r in await db.supervision_records.find(
+        {"kind": "mufassal"}, {"_id": 0, "student_id": 1, "level": 1}).to_list(10000)}
+    rows = []
+    for s in students:
+        juz = sorted(s.get("administrative_test_juz") or [])
+        if len(juz) not in (5, 10, 15, 20, 25, 30):
+            continue   # بيانات قديمة قبل قاعدة «مضاعفات 5» — ليست مستوى مفصّل صحيحًا
+        level = _mufassal_level(str(len(juz)))
+        rows.append({
+            "student_id": s["id"], "name": s.get("name"), "group_id": s.get("group_id"),
+            "group_name": groups.get(s.get("group_id")), "juz": juz, "juz_count": len(juz), "level": level,
+            "assessment_date": (s.get("last_assessment_date") or "")[:10] or None,
+            "recorded": (s["id"], level) in recorded,
+        })
+    return {"rows": rows, "pending": sum(1 for r in rows if not r["recorded"])}
+
+
+class MufassalImportIn(BaseModel):
+    student_ids: List[str] = []   # فارغة = كل غير المسجَّلين
+
+
+@api_router.post("/supervision/mufassal/from-assessments")
+async def mufassal_import_assessments(data: MufassalImportIn, current_user: dict = Depends(get_current_user)):
+    """إضافة الاختبار الإداري المسجَّل في تقييم الطالب إلى ملف المفصّل الإداري."""
+    ensure_role(current_user, "admin", "فقط المدير يمكنه الإضافة")
+    pending = [r for r in (await mufassal_from_assessments(current_user))["rows"] if not r["recorded"]]
+    if data.student_ids:
+        pending = [r for r in pending if r["student_id"] in set(data.student_ids)]
+    now = datetime.now(timezone.utc).isoformat()
+    for r in pending:
+        doc = await _supervision_doc(SupervisionRecord(
+            kind="mufassal", full_name=r["name"], student_id=r["student_id"], level=r["level"],
+            overall_passed=True, obtained_date=r["assessment_date"], place=MUFASSAL_ADMIN_PLACE,
+            source="center", group_id=r["group_id"],
+            notes=f"من تقييم الطالب — الأجزاء: {'، '.join(str(j) for j in r['juz'])}"))
+        doc.update(id=str(uuid.uuid4()), created_at=now, created_by=current_user["user_id"])
+        await db.supervision_records.insert_one(dict(doc))
+    if pending:
+        await log_admin_action(current_user, "mufassal_from_assessments", "supervision_record", "mufassal",
+                               "المفصّل الإداري", f"إضافة {len(pending)} من تقييم الطلاب")
+    return {"message": f"تمت إضافة {len(pending)} طالب إلى ملف المفصّل الإداري", "added": len(pending)}
 
 # Include the router
 app.include_router(api_router, dependencies=[Depends(enforce_assistant_permissions)])

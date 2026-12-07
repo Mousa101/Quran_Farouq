@@ -15,6 +15,7 @@ export const ROUTE_PERMS = {
   'groups-overview': 'groups',
   'parent-contacts': 'students',
   'lesson-observations': 'sheikhs',
+  'group-report': 'statistics',
   attendance: 'attendance',
   recitations: 'recitations',
   'recitations-old': 'recitations',

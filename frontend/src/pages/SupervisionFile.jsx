@@ -18,14 +18,16 @@ import { formatDate } from '../lib/utils';
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 export const TAJWEED_LEVELS = ['تلاوة عامة', 'تمهيدية', 'متوسطة', 'متقدمة', 'إجازة', 'اتقان', 'سند غيبي', 'روايات أخرى'];
+export const MUFASSAL_LEVELS = ['5 أجزاء', '10 أجزاء', '15 جزءًا', '20 جزءًا', '25 جزءًا', '30 جزءًا'];
 
 const KINDS = {
   young_hafiz: { label: 'ملف الحافظ الصغير', icon: Star, tone: 'bg-cyan-500/20 text-cyan-400' },
   tajweed: { label: 'ملف التلاوة والتجويد', icon: BookOpen, tone: 'bg-emerald-500/20 text-emerald-400' },
+  mufassal: { label: 'ملف المفصّل الإداري', icon: BookOpen, tone: 'bg-amber-500/20 text-amber-400' },
 };
 
 const emptyRecord = (kind, level = '') => ({
-  kind, full_name: '', level, obtained_date: '', place: '', birth_date: '', school_grade: '',
+  kind, full_name: '', level, obtained_date: '', place: kind === 'mufassal' ? 'إدارة المركز' : '', birth_date: '', school_grade: '',
   phone: '', juz_count: '', student_id: null, notes: '', score: '', residence: '', national_id: '',
   teacher: '', theory_passed: null, practical_passed: null, memorization_passed: null, overall_passed: null,
   source: '', group_id: '',
@@ -52,6 +54,7 @@ const SupervisionFile = ({ kind }) => {
   const [levelCounts, setLevelCounts] = useState({});
   const [levels, setLevels] = useState(TAJWEED_LEVELS);
   const [eligible, setEligible] = useState({ rows: [], min_juz: 3, max_grade: 'الصف الخامس' });
+  const [fromAssess, setFromAssess] = useState({ rows: [], pending: 0 }); // المفصّل الإداري من تقييم الطلاب
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [dialog, setDialog] = useState(null);
@@ -67,6 +70,8 @@ const SupervisionFile = ({ kind }) => {
   const field = isDark ? 'bg-slate-800 border-slate-700 text-white' : '';
   const outline = isDark ? 'border-slate-700' : '';
   const isTajweed = kind === 'tajweed';
+  const isMufassal = kind === 'mufassal';
+  const isYoung = kind === 'young_hafiz';
   const showList = !isTajweed || level;
 
   const load = async () => {
@@ -80,9 +85,13 @@ const SupervisionFile = ({ kind }) => {
         const res = await axios.get(`${API}/supervision/records`, { params: { kind, level: level || undefined } });
         setRows(res.data);
       }
-      if (!isTajweed) {
+      if (isYoung) {
         const el = await axios.get(`${API}/supervision/young-hafiz/eligible`);
         setEligible(el.data);
+      }
+      if (isMufassal) {
+        const fa = await axios.get(`${API}/supervision/mufassal/from-assessments`);
+        setFromAssess(fa.data);
       }
     } catch (e) {
       toast.error('تعذّر تحميل السجلات');
@@ -92,6 +101,19 @@ const SupervisionFile = ({ kind }) => {
   };
 
   useEffect(() => { load(); }, [kind, level]);
+
+  const importAssessments = async (ids) => {
+    setBusy(true);
+    try {
+      const r = await axios.post(`${API}/supervision/mufassal/from-assessments`, { student_ids: ids });
+      toast.success(r.data.message);
+      await load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || 'تعذّرت الإضافة');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const save = async () => {
     const d = dialog;
@@ -210,6 +232,7 @@ const SupervisionFile = ({ kind }) => {
               <p className={`text-sm ${muted}`}>
                 {isTajweed
                   ? (level ? 'من حصل على هذا المستوى: الاسم الرباعي، تاريخ الحصول عليه ومكانه' : 'اختر المستوى لعرض من حصل عليه أو لإضافة سجل')
+                  : isMufassal ? 'الاختبار الإداري من إدارة المركز بأحد المستويات 5–30 جزءًا (والاختبار الإشرافي يكون من مشرف المجموعة ولا يُسجَّل هنا)'
                   : `الشرط: حفظ ${eligible.min_juz} أجزاء على الأقل و${eligible.max_grade} فما دون`}
               </p>
             </div>
@@ -252,7 +275,7 @@ const SupervisionFile = ({ kind }) => {
       )}
 
       {/* الحافظ الصغير: تبويب السجل / المؤهَّلون */}
-      {!isTajweed && (
+      {isYoung && (
         <div className="flex gap-2">
           <Button size="sm" variant={tab === 'records' ? 'default' : 'outline'} onClick={() => setTab('records')}
             className={tab === 'records' ? 'bg-cyan-600 hover:bg-cyan-700' : outline}>
@@ -265,8 +288,74 @@ const SupervisionFile = ({ kind }) => {
         </div>
       )}
 
+      {/* المفصّل الإداري: السجل / من تقييم الطلاب */}
+      {isMufassal && (
+        <div className="flex gap-2">
+          <Button size="sm" variant={tab === 'records' ? 'default' : 'outline'} onClick={() => setTab('records')}
+            className={tab === 'records' ? 'bg-amber-600 hover:bg-amber-700' : outline}>
+            السجل ({rows.length})
+          </Button>
+          <Button size="sm" variant={tab === 'assessments' ? 'default' : 'outline'} onClick={() => setTab('assessments')}
+            className={tab === 'assessments' ? 'bg-amber-600 hover:bg-amber-700' : outline} data-testid="mufassal-assess-tab">
+            من تقييم الطلاب{fromAssess.pending ? ` (${fromAssess.pending} غير مضاف)` : ''}
+          </Button>
+        </div>
+      )}
+
+      {isMufassal && tab === 'assessments' && (
+        <Card className={card}>
+          <CardContent className="p-4 space-y-3 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className={`text-sm ${muted}`}>طلاب سُجّل في تقييمهم (أو إعادة تقييمهم) أجزاء «مختبَرة إداريًا» — عددها هو مستوى الاختبار الإداري.</p>
+              {fromAssess.pending > 0 && (
+                <Button size="sm" onClick={() => importAssessments([])} disabled={busy} className="bg-amber-600 hover:bg-amber-700" data-testid="mufassal-import-all">
+                  <UserPlus className="w-4 h-4 ml-1" />إضافة الكل ({fromAssess.pending})
+                </Button>
+              )}
+            </div>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className={`${muted} border-b ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+                  <th className="p-2 text-right">#</th>
+                  <th className="p-2 text-right">الطالب</th>
+                  <th className="p-2 text-right">المجموعة</th>
+                  <th className="p-2 text-right">المستوى</th>
+                  <th className="p-2 text-right">الأجزاء المختبَرة</th>
+                  <th className="p-2 text-right">تاريخ التقييم</th>
+                  <th className="p-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {fromAssess.rows.length === 0 && (
+                  <tr><td colSpan={7} className={`text-center py-8 ${muted}`}>لا يوجد طلاب سُجّل لهم اختبار إداري في التقييم</td></tr>
+                )}
+                {fromAssess.rows.map((s, i) => (
+                  <tr key={s.student_id} className={`border-b ${isDark ? 'border-white/5' : 'border-slate-100'}`} data-testid={`assess-row-${s.student_id}`}>
+                    <td className={`p-2 ${muted}`}>{i + 1}</td>
+                    <td className={`p-2 font-medium ${title}`}><StudentLink studentId={s.student_id} name={s.name} className={title} /></td>
+                    <td className={`p-2 ${muted}`}>{s.group_name || '—'}</td>
+                    <td className={`p-2 font-bold ${title}`}>{s.level}</td>
+                    <td className={`p-2 text-xs ${muted}`}>{s.juz.join('، ')}</td>
+                    <td className={`p-2 ${muted}`}>{s.assessment_date ? formatDate(s.assessment_date) : '—'}</td>
+                    <td className="p-2 text-left">
+                      {s.recorded ? (
+                        <Badge className="bg-emerald-500/20 text-emerald-400 border-emerald-500/30"><CheckCircle className="w-3 h-3 ml-1" />في السجل</Badge>
+                      ) : (
+                        <Button size="sm" variant="outline" onClick={() => importAssessments([s.student_id])} disabled={busy} className={outline}>
+                          <UserPlus className="w-4 h-4 ml-1" />إضافة إلى السجل
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
+
       {/* المؤهَّلون */}
-      {!isTajweed && tab === 'eligible' && (
+      {isYoung && tab === 'eligible' && (
         <Card className={card}>
           <CardContent className="p-4 overflow-x-auto">
             <table className="w-full text-sm">
@@ -324,10 +413,11 @@ const SupervisionFile = ({ kind }) => {
                     <th className="p-2 text-right">الاسم الرباعي</th>
                     {!isTajweed && <th className="p-2 text-right">المستوى</th>}
                     {!isTajweed && <th className="p-2 text-center">العلامة</th>}
+                    {isMufassal && <th className="p-2 text-center">النتيجة</th>}
                     {!isTajweed && <th className="p-2 text-right">رقم التلفون</th>}
                     {!isTajweed && <th className="p-2 text-right">السكن</th>}
                     {!isTajweed && <th className="p-2 text-right">الرقم الوطني أو المرجعي</th>}
-                    {!isTajweed && <th className="p-2 text-center">الأجزاء</th>}
+                    {isYoung && <th className="p-2 text-center">الأجزاء</th>}
                     {isTajweed && <th className="p-2 text-right">مدرس الدورة</th>}
                     {isTajweed && TAJWEED_STATUS_FIELDS.map((s) => <th key={s.key} className="p-2 text-center">{s.label}</th>)}
                     <th className="p-2 text-right">تاريخ الحصول</th>
@@ -350,10 +440,11 @@ const SupervisionFile = ({ kind }) => {
                       </td>
                       {!isTajweed && <td className={`p-2 ${title}`}>{r.level || '—'}</td>}
                       {!isTajweed && <td className={`p-2 text-center font-bold ${title}`}>{r.score ?? '—'}</td>}
+                      {isMufassal && <td className="p-2 text-center">{statusBadge(r.overall_passed)}</td>}
                       {!isTajweed && <td className={`p-2 ${muted}`} dir="ltr">{r.phone || '—'}</td>}
                       {!isTajweed && <td className={`p-2 ${muted}`}>{r.residence || '—'}</td>}
                       {!isTajweed && <td className={`p-2 ${muted}`} dir="ltr">{r.national_id || '—'}</td>}
-                      {!isTajweed && <td className={`p-2 text-center font-bold ${title}`}>{r.juz_count ?? '—'}</td>}
+                      {isYoung && <td className={`p-2 text-center font-bold ${title}`}>{r.juz_count ?? '—'}</td>}
                       {isTajweed && <td className={`p-2 ${title}`}>{r.teacher || '—'}</td>}
                       {isTajweed && TAJWEED_STATUS_FIELDS.map((s) => <td key={s.key} className="p-2 text-center">{statusBadge(r[s.key])}</td>)}
                       <td className={`p-2 ${muted}`}>{r.obtained_date ? formatDate(r.obtained_date) : '—'}</td>
@@ -409,15 +500,39 @@ const SupervisionFile = ({ kind }) => {
                 </div>
               ) : (
                 <>
-                  <div>
-                    <Label className={muted}>عدد الأجزاء المحفوظة</Label>
-                    <Input type="number" min="0" max="30" step="0.5" value={dialog.juz_count} dir="ltr"
-                      onChange={(e) => setDialog({ ...dialog, juz_count: e.target.value })} className={field} />
-                  </div>
-                  <div>
-                    <Label className={muted}>المستوى / الفئة</Label>
-                    <Input value={dialog.level} onChange={(e) => setDialog({ ...dialog, level: e.target.value })} className={field} placeholder="مثال: 3 أجزاء" />
-                  </div>
+                  {isMufassal ? (
+                    <>
+                      <div>
+                        <Label className={muted}>المستوى</Label>
+                        <select value={dialog.level} onChange={(e) => setDialog({ ...dialog, level: e.target.value })} data-testid="mufassal-level"
+                          className={`w-full h-10 px-3 rounded-md border ${isDark ? 'bg-slate-800 border-slate-700 text-white' : 'border-slate-300'}`}>
+                          <option value="">— اختر —</option>
+                          {MUFASSAL_LEVELS.map((l) => <option key={l} value={l}>{l}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <Label className={muted}>النتيجة</Label>
+                        <select value={statusValue(dialog.overall_passed)} onChange={(e) => setDialog({ ...dialog, overall_passed: statusFromValue(e.target.value) })}
+                          className={`w-full h-10 px-3 rounded-md border ${isDark ? 'bg-slate-800 border-slate-700 text-white' : 'border-slate-300'}`}>
+                          <option value="">—</option>
+                          <option value="passed">ناجح</option>
+                          <option value="failed">راسب</option>
+                        </select>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        <Label className={muted}>عدد الأجزاء المحفوظة</Label>
+                        <Input type="number" min="0" max="30" step="0.5" value={dialog.juz_count} dir="ltr"
+                          onChange={(e) => setDialog({ ...dialog, juz_count: e.target.value })} className={field} />
+                      </div>
+                      <div>
+                        <Label className={muted}>المستوى / الفئة</Label>
+                        <Input value={dialog.level} onChange={(e) => setDialog({ ...dialog, level: e.target.value })} className={field} placeholder="مثال: 3 أجزاء" />
+                      </div>
+                    </>
+                  )}
                   <div>
                     <Label className={muted}>العلامة (من 100)</Label>
                     <Input type="number" min="0" max="100" value={dialog.score} dir="ltr"
@@ -454,11 +569,11 @@ const SupervisionFile = ({ kind }) => {
               )}
               <ParticipantOrigin value={dialog} onChange={setDialog} isDark={isDark} muted={muted} />
               <div>
-                <Label className={muted}>تاريخ الحصول عليها</Label>
+                <Label className={muted}>{isMufassal ? 'تاريخ الاختبار' : 'تاريخ الحصول عليها'}</Label>
                 <Input type="date" value={dialog.obtained_date} onChange={(e) => setDialog({ ...dialog, obtained_date: e.target.value })} className={field} dir="ltr" />
               </div>
               <div>
-                <Label className={muted}>مكان الحصول عليها</Label>
+                <Label className={muted}>{isMufassal ? 'الجهة المختبِرة' : 'مكان الحصول عليها'}</Label>
                 <Input value={dialog.place} onChange={(e) => setDialog({ ...dialog, place: e.target.value })} className={field} placeholder="مدرسة، دورة، مركز..." />
               </div>
               <div>
@@ -504,7 +619,9 @@ const SupervisionFile = ({ kind }) => {
             <p className={muted}>
               {isTajweed
                 ? <>ملف Excel (xlsx) بالأعمدة بالترتيب: <b>اسم المشارك</b>، المستوى، مدرس الدورة، نظري، عملي، حفظ، الحالة العامة، التاريخ، المصدر (طالب في المركز / من المجتمع المحلي)، المجموعة. تُكتب الحالات: ناجح أو راسب.</>
-                : <>ملف Excel (xlsx) بالأعمدة بالترتيب: <b>اسم المشارك</b>، المستوى، العلامة، رقم التلفون، السكن، الرقم الوطني أو المرجعي، التاريخ، المصدر، المجموعة.</>}
+                : isMufassal
+                  ? <>ملف Excel (xlsx) بالأعمدة: <b>اسم المشارك</b>، المستوى (5–30 جزءًا)، العلامة، النتيجة (ناجح/راسب)، رقم التلفون، السكن، الرقم الوطني، التاريخ، المصدر، المجموعة.</>
+                  : <>ملف Excel (xlsx) بالأعمدة بالترتيب: <b>اسم المشارك</b>، المستوى، العلامة، رقم التلفون، السكن، الرقم الوطني أو المرجعي، التاريخ، المصدر، المجموعة.</>}
               {level && ' كل صفوف الملف ستُسجَّل على هذا المستوى.'}
             </p>
             <Button variant="outline" size="sm" onClick={downloadTemplate} className={outline}>
