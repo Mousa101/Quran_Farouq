@@ -111,6 +111,10 @@ const RecitationsNew = () => {
     partial_review_juz: null,
     partial_review_pages: 0,
     passed_review_minimum: false,
+    has_sard: false,
+    sard_juz: [],
+    sard_errors: 0,
+    passed_sard: false,
     notes: ''
   });
 
@@ -299,6 +303,10 @@ const RecitationsNew = () => {
       partial_review_juz: null,
       partial_review_pages: 0,
       passed_review_minimum: false,
+      has_sard: false,
+      sard_juz: [],
+      sard_errors: 0,
+      passed_sard: false,
       notes: ''
     });
     setHifz(null);
@@ -433,6 +441,10 @@ const RecitationsNew = () => {
         partial_review_juz: formData.has_review ? formData.partial_review_juz : null,
         partial_review_pages: formData.has_review ? formData.partial_review_pages : 0,
         passed_review_minimum: formData.has_review && formData.passed_review_minimum,
+        has_sard: formData.has_sard,
+        sard_juz: formData.has_sard ? formData.sard_juz : [],
+        sard_errors: formData.has_sard ? formData.sard_errors : null,
+        passed_sard: formData.has_sard && formData.passed_sard,
         notes: formData.notes
       };
       

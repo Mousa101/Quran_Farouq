@@ -1299,6 +1299,7 @@ async def delete_group(group_id: str, current_user: dict = Depends(get_current_u
     
     # Delete the group
     await db.groups.delete_one({"id": group_id})
+    await db.curriculum_given.delete_many({"group_id": group_id})
     
     return {"message": "تم حذف المجموعة بنجاح"}
 
@@ -1727,6 +1728,7 @@ DB_INDEXES = {
     "recitations_archives": [[("student_id", 1)], [("term_id", 1)]],
     "hifz_history": [[("student_id", 1)]],
     "parent_contacts": [[("student_id", 1)], [("contact_date", -1)]],
+    "curriculum_given": [[("curriculum_id", 1)], [("entry_id", 1), ("group_id", 1)]],
     "lesson_observations": [[("id", 1)], [("sheikh_id", 1), ("date", -1)], [("group_id", 1)]],
     "attendance": [[("student_id", 1)], [("term_id", 1)], [("group_id", 1)],
                    [("student_id", 1), ("date", 1)], [("status", 1)]],
@@ -2633,6 +2635,18 @@ def _new_pages_of(r):
     return np_ or 0
 
 
+def _rec_passed(r) -> bool:
+    """اجتاز التسميع: الحفظ أو المراجعة أو السرد."""
+    return bool(r.get("passed_minimum") or r.get("passed_review_minimum") or r.get("passed_sard"))
+
+
+def _sard_text(r) -> str:
+    """«سرد: الأجزاء 29، 30 (3 أخطاء)»."""
+    juz, errors = r.get("sard_juz") or [], r.get("sard_errors") or 0
+    return (f"سرد: {'الجزء' if len(juz) == 1 else 'الأجزاء'} {'، '.join(str(j) for j in juz)}"
+            + (f" (الأخطاء: {errors})" if errors else " (بلا أخطاء)"))
+
+
 def _recitation_days(recs):
     """أيام التسميع: (سمّع فيها، لم يسمّع، اجتاز). اليوم يُحسب مرة واحدة. منها نسبة التسميع في صفحات الطالب والإحصائيات."""
     recited, missed, passed = set(), set(), set()
@@ -2644,7 +2658,7 @@ def _recitation_days(recs):
             missed.add(day)
             continue
         recited.add(day)
-        if r.get("passed_minimum") or r.get("passed_review_minimum"):
+        if _rec_passed(r):
             passed.add(day)
     return len(recited), len(missed), len(passed)
 
@@ -3077,8 +3091,12 @@ async def export_student_stats_excel(group_id: Optional[str] = None, student_id:
                                      competition: Optional[str] = None,
                                      admin_test: Optional[str] = None,
                                      grade: Optional[str] = None, min_average: Optional[float] = None,
+                                     sections: Optional[str] = None, average: str = "", once: bool = False,
+                                     date_from: Optional[str] = None, date_to: Optional[str] = None,
                                      current_user: dict = Depends(get_current_user)):
-    """تصدير جدول إحصائيات الطلاب إلى Excel (بنفس الفلاتر والترتيب)."""
+    """تصدير جدول إحصائيات الطلاب إلى Excel (بنفس الفلاتر والترتيب).
+    sections: بنود مختارة من REPORT_SECTIONS (مفصولة بفاصلة)، فيُبنى تقرير بها وحدها لفترة date_from…date_to
+    (بلا فترة = الفصل كله). average: منها ما يُعرض متوسطه الأسبوعي بدل مجموعه (prayers,sitting). once: المراجعة بلا تكرار."""
     ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
     if tracking_period not in ("week", "month", "term"):
         tracking_period = "term"
@@ -3090,6 +3108,18 @@ async def export_student_stats_excel(group_id: Optional[str] = None, student_id:
         rows = [r for r in rows if r["grade"] == grade]
     if min_average is not None:
         rows = [r for r in rows if r["average"] is not None and r["average"] >= min_average]
+    if sections is not None:
+        chosen = [k for k in REPORT_SECTIONS if k in sections.split(",")]
+        if not chosen:
+            raise HTTPException(status_code=400, detail="اختر بندًا واحدًا على الأقل")
+        d0, d1 = _valid_date(date_from, "تاريخ البداية"), _valid_date(date_to, "تاريخ النهاية")
+        if bool(d0) != bool(d1) or (d0 and d0 > d1):
+            raise HTTPException(status_code=400, detail="حدّد فترة صحيحة (من … إلى)")
+        group = await db.groups.find_one({"id": group_id}, {"_id": 0, "name": 1}) if group_id else None
+        scope = [(group or {}).get("name") or ("كل المجموعات" if current_user["role"] == "admin" else "كل مجموعاتي")]
+        if competition or admin_test or grade or min_average is not None:
+            scope.append("حسب التصفية المختارة")
+        return await _student_report_xlsx(rows, chosen, set(average.split(",")), once, d0, d1, " · ".join(scope))
     period_label = TRACKING_PERIOD_LABELS[tracking_period]
     output = io.BytesIO()
     wb = xlsxwriter.Workbook(output, {'in_memory': True})
@@ -3137,6 +3167,195 @@ async def export_student_stats_excel(group_id: Optional[str] = None, student_id:
             sh.write(row, c, r[k] if r[k] is not None else "", cell_f)
     wb.close()
     return _xlsx_response(output, f"student_stats_{datetime.now().strftime('%Y%m%d')}.xlsx")
+
+
+# ============== تقرير Excel ببنود يختارها المدير ==============
+# تطابق PARTS في StatsReport.jsx
+REPORT_SECTIONS = {
+    "attendance": "الدوام", "prayers": "الصلوات", "sitting": "الجلوس مع القرآن", "new": "الحفظ الجديد",
+    "curriculum": "المنهاج", "review": "المراجعة", "contacts": "التواصل مع الأهل", "activities": "الأنشطة",
+    "sard": "السرد", "more": "بيانات أخرى",
+}
+
+
+def _review_pages_once(recs) -> int:
+    """صفحات المراجعة بلا تكرار: الجزء يُحسب مرة واحدة مهما رُوجع. ما سُجّل بلا رقم جزء لا يُعرف تكراره فيُحسب كما هو."""
+    full, partial, loose = set(), {}, 0
+    for r in recs:
+        juz = [j for j in r.get("review_juz") or [] if j]
+        full.update(juz)
+        pj, pp = r.get("partial_review_juz"), r.get("partial_review_pages") or 0
+        if pj:
+            partial[pj] = partial.get(pj, 0) + pp
+        loose += max(0, (r.get("review_pages") or 0) - pages_for_juz_list(juz) - (pp if pj else 0))
+    return (pages_for_juz_list(sorted(full)) + loose
+            + sum(min(n, pages_for_juz_list([j])) for j, n in partial.items() if j not in full))
+
+
+async def _student_report_xlsx(rows, sections, average, once, d0, d1, scope):
+    """ورقة واحدة: سطر لكل طالب، ومجموعة أعمدة لكل بند، وتحتها المجموع والمتوسط."""
+    sids = [r["student_id"] for r in rows]
+    span = {"$gte": d0, "$lte": d1} if d0 else None
+    # الحضور والتسميع والورق تُؤرشف عند إغلاق الفصل. ما لا يُؤرشف يُحسب من بعد إغلاق آخر فصل
+    last_closed = max((str(t.get("end_date") or "")[:10] for t in await db.terms.find(
+        {"is_active": False}, {"_id": 0, "end_date": 1}).to_list(500)), default="")
+    since = span or {"$gte": last_closed}
+
+    async def per_student(name, field, when):
+        out = {}
+        query = {"student_id": {"$in": sids}, **({field: when} if when else {})}
+        async for x in db[name].find(query, {"_id": 0}):
+            out.setdefault(x["student_id"], []).append(x)
+        return out
+
+    need = set(sections)
+    atts = await per_student("attendance", "date", span) if need & {"attendance", "curriculum"} else {}
+    recs = await per_student("recitations", "record_date", span) if need & {"new", "review", "sard", "more"} else {}
+    sheets = await per_student("tracking_sheets", "week_start", span) if need & {"prayers", "sitting", "more"} else {}
+    contacts = await per_student("parent_contacts", "contact_date", since) if "contacts" in need else {}
+
+    lessons = {}  # (المجموعة، اليوم) ← الدروس التي أُعطيت فيه
+    if "curriculum" in need:
+        titles = {e["id"]: e["title"] async for e in db.curriculum_entries.find({}, {"_id": 0, "id": 1, "title": 1})}
+        async for g in db.curriculum_given.find({"date": span} if span else {}, {"_id": 0}):
+            if g["entry_id"] in titles:
+                lessons.setdefault((g["group_id"], g["date"]), []).append(g["entry_id"])
+    group_of = {u["id"]: u.get("group_id") async for u in db.users.find(
+        {"id": {"$in": sids}}, {"_id": 0, "id": 1, "group_id": 1})}
+    joined = {}
+    if "activities" in need:
+        today = _jordan_today()
+        for a in sorted(await db.activities.find({"date": since}, {"_id": 0}).to_list(5000), key=lambda a: a["date"]):
+            if a["date"][:10] <= today:
+                for sid in a.get("participants") or []:
+                    joined.setdefault(sid, []).append(a["title"])
+
+    def per_week(total, weeks):
+        return round(total / weeks, 1) if weeks else None
+
+    def numbers(items):
+        return "، ".join(str(i) for i in items)
+
+    # كل عمود: (العنوان، العرض، ما يُجمع أسفله: sum مجموع ومتوسط، avg متوسط فقط، None لا شيء)
+    S, A = "sum", "avg"
+    columns = {
+        "attendance": [("أيام الحضور", 9, S), ("الغياب", 9, S), ("الغياب بعذر", 9, S), ("نسبة الحضور %", 10, A)],
+        "prayers": [("متوسط الصلوات في الأسبوع (من 35)", 16, A) if "prayers" in average else ("مجموع الصلوات", 11, S)],
+        "sitting": ([("متوسط أيام الجلوس في الأسبوع (من 7)", 16, A), ("متوسط ساعات الجلوس في الأسبوع", 15, A)]
+                    if "sitting" in average else [("مجموع أيام الجلوس", 12, S), ("مجموع ساعات الجلوس", 12, S)]),
+        "new": [("صفحات الحفظ الجديد", 12, S), ("من الأجزاء", 14, None)],
+        "curriculum": [("عدد الدروس", 9, S), ("الدروس التي أخذها", 40, None)],
+        "review": [("صفحات المراجعة (بدون تكرار)" if once else "صفحات المراجعة (مع التكرار)", 15, S)],
+        "contacts": [("عدد مرات التواصل", 11, S)],
+        "activities": [("عدد الأنشطة", 9, S), ("الأنشطة التي شارك فيها", 34, None)],
+        "sard": [("عدد مرات السرد", 10, S), ("الأجزاء التي سردها", 16, None), ("أخطاء السرد", 9, S)],
+        "more": [("الحفظ الكلي (صفحة)", 11, S), ("عدد التسميعات", 10, S), ("نسبة التسميع %", 10, A), ("أوراق المتابعة", 10, S),
+                 ("آخر ورقة", 12, None), ("الفجر", 7, S), ("الظهر", 7, S), ("العصر", 7, S), ("المغرب", 7, S), ("العشاء", 7, S),
+                 ("النقاط", 9, S), ("العمر", 7, A), ("الصف", 14, None), ("المعدل %", 9, A), ("المسابقة السنوية (أجزاء)", 14, None),
+                 ("علامة المسابقة السنوية", 11, A), ("الحافظ الصغير (أجزاء)", 14, None), ("المختبَرة إداريًا (أجزاء)", 12, S)],
+    }
+
+    def values(row, key):
+        sid = row["student_id"]
+        al, rl, shs = atts.get(sid, []), recs.get(sid, []), sheets.get(sid, [])
+        done = [r for r in rl if not r.get("did_not_recite")]
+        totals = [_sheet_prayers_sitting(t) for t in shs]
+        if key == "attendance":
+            n = {k: sum(1 for a in al if a.get("status") == k) for k in ("present", "absent", "excused")}
+            return [n["present"], n["absent"], n["excused"], round(n["present"] / len(al) * 100, 1) if al else None]
+        if key == "prayers":
+            total = sum(p for p, _ in totals)
+            return [per_week(total, len(shs)) if "prayers" in average else total]
+        if key == "sitting":
+            days = sum(d for _, d in totals)
+            hours = sum_prayer_breakdowns(shs)["quran_minutes"] / 60
+            return [per_week(days, len(shs)), per_week(hours, len(shs))] if "sitting" in average else [days, round(hours, 1)]
+        if key == "new":
+            fresh = [r for r in done if _new_pages_of(r)]
+            return [sum(_new_pages_of(r) for r in fresh), numbers(sorted({r["juz_number"] for r in fresh if r.get("juz_number")}))]
+        if key == "curriculum":
+            took = {}
+            for a in sorted(al, key=lambda a: a["date"]):
+                if a.get("status") == "present":
+                    for entry in lessons.get((a.get("group_id") or group_of.get(sid), a["date"]), []):
+                        took[entry] = titles[entry]
+            return [len(took), "، ".join(took.values())]
+        if key == "review":
+            return [_review_pages_once(done) if once else sum(r.get("review_pages") or 0 for r in done)]
+        if key == "contacts":
+            return [sum(1 for c in contacts.get(sid, []) if c.get("contacted"))]
+        if key == "activities":
+            return [len(joined.get(sid, [])), "، ".join(joined.get(sid, []))]
+        if key == "sard":
+            told = [r for r in done if r.get("sard_juz")]
+            return [len(told), numbers(sorted({j for r in told for j in r["sard_juz"]})), sum(r.get("sard_errors") or 0 for r in told)]
+        recited, missed, _ = _recitation_days(rl)
+        daily = sum_prayer_breakdowns(shs)
+        return [row["total_memorization"], len(done), round(recited / (recited + missed) * 100, 1) if recited + missed else None,
+                len(shs), max((t.get("week_start") or "" for t in shs), default=""), *(daily[k] for k in PRAYER_KEYS),
+                row["points"], row["age"], row["grade"], row["average"], numbers(row["annual_competition_juz"]),
+                row["annual_score"], numbers(row["young_hafiz_juz"]), row["admin_tested_juz"]]
+
+    output = io.BytesIO()
+    wb = xlsxwriter.Workbook(output, {'in_memory': True})
+    base = {'border': 1, 'align': 'center', 'valign': 'vcenter'}
+    title_f = wb.add_format({'bold': True, 'font_size': 15, 'align': 'right', 'font_color': '#0f3d2e'})
+    note_f = wb.add_format({'align': 'right', 'font_color': '#475569'})
+    part_f = wb.add_format({**base, 'bold': True, 'bg_color': '#0f3d2e', 'font_color': 'white'})
+    head_f = wb.add_format({**base, 'bold': True, 'bg_color': '#e2e8f0', 'text_wrap': True})
+    cell_f = wb.add_format(base)
+    text_f = wb.add_format({**base, 'align': 'right', 'text_wrap': True})
+    total_f = wb.add_format({**base, 'bold': True, 'bg_color': '#f1f5f9'})
+    sh = wb.add_worksheet('تقرير الطلاب')
+    sh.right_to_left()
+    sh.write_string(0, 0, 'تقرير الطلاب', title_f)
+    period = f'من {_dmy(d0)} إلى {_dmy(d1)}' if d0 else 'الفصل الحالي كله'
+    sh.write_string(1, 0, f'{scope} · {period} · عدد الطلاب: {len(rows)}', note_f)
+    TOP, HEAD = 3, 4
+
+    def put(r, c, v, fmt):
+        if isinstance(v, str):
+            sh.write_string(r, c, v, fmt)
+        elif v is None:
+            sh.write_string(r, c, '—', fmt)
+        else:
+            sh.write_number(r, c, v, fmt)
+
+    for c, (label, width) in enumerate((('#', 5), ('الطالب', 26), ('المجموعة', 18))):
+        sh.merge_range(TOP, c, HEAD, c, label, part_f)
+        sh.set_column(c, c, width)
+    table = [[] for _ in rows]
+    kinds, c = [], 3
+    for key in sections:
+        cols = columns[key]
+        if len(cols) > 1:
+            sh.merge_range(TOP, c, TOP, c + len(cols) - 1, REPORT_SECTIONS[key], part_f)
+        else:
+            sh.write_string(TOP, c, REPORT_SECTIONS[key], part_f)
+        for i, (label, width, kind) in enumerate(cols):
+            sh.write_string(HEAD, c + i, label, head_f)
+            sh.set_column(c + i, c + i, width)
+            kinds.append(kind)
+        for line, row in zip(table, rows):
+            line.extend(values(row, key))
+        c += len(cols)
+    sh.set_row(HEAD, 48)
+    for i, (row, line) in enumerate(zip(rows, table), 1):
+        put(HEAD + i, 0, i, cell_f)
+        put(HEAD + i, 1, row["name"], text_f)
+        put(HEAD + i, 2, row["group_name"] or 'بدون مجموعة', text_f)
+        for j, v in enumerate(line):
+            put(HEAD + i, 3 + j, v, text_f if kinds[j] is None else cell_f)
+    if rows:
+        for step, (label, only) in enumerate((('المجموع', (S,)), ('المتوسط', (S, A))), 1):
+            r = HEAD + len(rows) + step
+            sh.merge_range(r, 0, r, 2, label, total_f)
+            for j, kind in enumerate(kinds):
+                nums = [line[j] for line in table if line[j] is not None] if kind in only else []
+                put(r, 3 + j, round(sum(nums) if step == 1 else sum(nums) / len(nums), 1) if nums else '', total_f)
+    sh.freeze_panes(HEAD + 1, 2)
+    wb.close()
+    return _xlsx_response(output, f"student_report_{datetime.now().strftime('%Y%m%d')}.xlsx")
 
 
 # ============== A6 - تصدير تقارير المشرفين والمجموعات ==============
@@ -4137,8 +4356,8 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
     # وتُهمَل قيم الجزء غير المؤشَّر (مثل أجزاء مراجعة مقترحة من الخطة) فلا تُحسب صفحاتها.
     rd = recitation_data
     if rd.recitation_type == "combined" and not rd.did_not_recite:
-        if not rd.has_new_memorization and not rd.has_review:
-            raise HTTPException(status_code=400, detail="سجّل حفظًا جديدًا أو مراجعة (أو اختر «لم يسمّع»)")
+        if not rd.has_new_memorization and not rd.has_review and not rd.has_sard:
+            raise HTTPException(status_code=400, detail="سجّل حفظًا جديدًا أو مراجعة أو سردًا (أو اختر «لم يسمّع»)")
         if not rd.has_new_memorization:
             rd.juz_number = rd.page_from = rd.page_to = rd.pages_count = rd.error_count = None
             rd.new_pages = 0
@@ -4148,6 +4367,14 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
             rd.review_pages = 0
             rd.partial_review_juz = rd.partial_review_pages = None
             rd.passed_review_minimum = False
+    if rd.has_sard and not rd.did_not_recite:
+        rd.sard_juz = sorted({j for j in rd.sard_juz or [] if 1 <= j <= 30})
+        if not rd.sard_juz:
+            raise HTTPException(status_code=400, detail="اختر الأجزاء التي سردها الطالب")
+        rd.sard_errors = rd.sard_errors or 0
+    else:
+        rd.sard_juz = rd.sard_errors = None
+        rd.has_sard = rd.passed_sard = False
 
     # حساب عدد صفحات الحفظ الجديد
     new_pages = 0
@@ -4190,7 +4417,7 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
         return {"message": "تم تسجيل عدم التسميع", "recitation_id": recitation.id, "points_earned": 0}
     
     # النقاط فقط إذا اجتاز الحد الأدنى (RECITATION_PASS_POINTS)
-    passed = recitation_data.passed_minimum or recitation_data.passed_review_minimum
+    passed = recitation_data.passed_minimum or recitation_data.passed_review_minimum or recitation_data.passed_sard
     points = RECITATION_PASS_POINTS if passed else 0
     
     description_parts = []
@@ -4232,7 +4459,10 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
         pass_text = "✓ اجتاز" if recitation_data.passed_review_minimum else "✗ لم يجتز"
         if review_parts:
             description_parts.append(f"مراجعة: {' و '.join(review_parts)} {pass_text}")
-    
+
+    if rd.has_sard:
+        description_parts.append(f"{_sard_text(rd.model_dump())} {'✓ اجتاز' if rd.passed_sard else '✗ لم يجتز'}")
+
     description = " | ".join(description_parts) if description_parts else "تسميع"
     
     recitation = Recitation(
@@ -4256,6 +4486,7 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
         passed_review_minimum=recitation_data.passed_review_minimum,
         has_new_memorization=recitation_data.has_new_memorization,
         has_review=recitation_data.has_review,
+        has_sard=rd.has_sard, sard_juz=rd.sard_juz, sard_errors=rd.sard_errors, passed_sard=rd.passed_sard,
         did_not_recite=recitation_data.did_not_recite,
         notes=recitation_data.notes,
         points_earned=points,
@@ -4289,7 +4520,7 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
         recitation_data.student_id,
         "تسميع جديد",
         description,
-        "success" if (recitation_data.passed_minimum or recitation_data.passed_review_minimum) else "info"
+        "success" if passed else "info"
     )
     
     # Award points
@@ -5187,8 +5418,43 @@ async def create_activity(activity_data: ActivityCreate, current_user: dict = De
 
 @api_router.get("/activities")
 async def get_activities(current_user: dict = Depends(get_current_user)):
+    """الأنشطة. أسماء المشاركين للإدارة، وللمشرف طلابه منهم، والطالب يعرف مشاركته هو فقط."""
     activities = await db.activities.find({}, {"_id": 0}).to_list(100)
+    role, me = current_user["role"], current_user["user_id"]
+    mine = await _contact_allowed_student_ids(current_user) if role == "sheikh" else None
+    for a in activities:
+        people = a.pop("participants", None) or []
+        if role == "student":
+            a["joined"] = me in people
+        else:
+            a["participants_count"] = len(people)
+            a["participants"] = people if mine is None else [p for p in people if p in mine]
     return activities
+
+
+class ActivityParticipants(BaseModel):
+    add: List[str] = []
+    remove: List[str] = []
+
+
+@api_router.put("/activities/{activity_id}/participants")
+async def set_activity_participants(activity_id: str, data: ActivityParticipants, current_user: dict = Depends(get_current_user)):
+    """من شارك في النشاط. المشرف لطلابه فقط. يُرسل ما تغيّر، فلا يمحو مشرف ما سجّله غيره."""
+    ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    allowed = await _contact_allowed_student_ids(current_user)
+    if allowed is None:
+        allowed = {u["id"] for u in await db.users.find(
+            {"role": "student", "id": {"$in": data.add + data.remove}}, {"_id": 0, "id": 1}).to_list(10000)}
+    if any(i not in allowed for i in data.add):
+        raise HTTPException(status_code=403, detail="أحد الطلاب ليس من طلابك أو حُذف حسابه")
+    if not await db.activities.find_one({"id": activity_id}, {"_id": 0, "id": 1}):
+        raise HTTPException(status_code=404, detail="النشاط غير موجود")
+    remove = [i for i in data.remove if i in allowed]
+    if remove:
+        await db.activities.update_one({"id": activity_id}, {"$pull": {"participants": {"$in": remove}}})
+    if data.add:
+        await db.activities.update_one({"id": activity_id}, {"$addToSet": {"participants": {"$each": data.add}}})
+    return {"message": "تم حفظ المشاركين"}
 
 @api_router.delete("/activities/{activity_id}")
 async def delete_activity(activity_id: str, current_user: dict = Depends(get_current_user)):
@@ -5545,7 +5811,7 @@ async def get_group_rankings(
     att_by = {}
     for a in att_rows:
         att_by.setdefault(a["student_id"], []).append(a)
-    rec_rows = await db.recitations.find({"student_id": {"$in": sids}}, {"_id": 0, "student_id": 1, "did_not_recite": 1, "created_at": 1, "passed_minimum": 1, "passed_review_minimum": 1}).to_list(100000)
+    rec_rows = await db.recitations.find({"student_id": {"$in": sids}}, {"_id": 0, "student_id": 1, "did_not_recite": 1, "created_at": 1, "passed_minimum": 1, "passed_review_minimum": 1, "passed_sard": 1}).to_list(100000)
     rec_by = {}
     for r in rec_rows:
         rec_by.setdefault(r["student_id"], []).append(r)
@@ -5567,7 +5833,7 @@ async def get_group_rankings(
                 if created_at:
                     day = created_at[:10] if isinstance(created_at, str) else created_at.strftime("%Y-%m-%d")
                     recitation_days.add(day)
-                    if r.get("passed_minimum") or r.get("passed_review_minimum"):
+                    if _rec_passed(r):
                         passed_days.add(day)
 
         recitation_count = len(recitation_days)  # عدد أيام التسميع
@@ -6090,6 +6356,7 @@ async def delete_student(student_id: str, current_user: dict = Depends(get_curre
     await db.points_transactions.delete_many({"student_id": student_id})
     await db.points_adjustments.delete_many({"student_id": student_id})
     await db.hifz_history.delete_many({"student_id": student_id})
+    await db.activities.update_many({"participants": student_id}, {"$pull": {"participants": student_id}})
     await db.notifications.delete_many({"user_id": student_id})
 
     await log_admin_action(current_user, "user_delete", "student", student_id, student.get("name"),
@@ -7858,7 +8125,50 @@ async def get_curriculum(curriculum_id: str, file: bool = True, current_user: di
     ).sort("order", 1).to_list(200)
     
     curriculum["entries"] = entries
+    curriculum["given"] = await _given_lessons({"curriculum_id": curriculum_id}, current_user)
     return curriculum
+
+
+async def _given_lessons(query: dict, current_user: dict) -> list:
+    """الدروس المُعطاة لكل مجموعة (للمشرف مجموعاته)، ومعها حضور ذلك اليوم: من حضر أخذ الدرس."""
+    if current_user["role"] == "sheikh":
+        query = {**query, "group_id": {"$in": await _sheikh_group_ids(current_user["user_id"])}}
+    given = await db.curriculum_given.find(query, {"_id": 0, "entry_id": 1, "group_id": 1, "date": 1}).to_list(10000)
+    for g in given:
+        day = {"group_id": g["group_id"], "date": g["date"]}
+        g["recorded"] = await db.attendance.count_documents(day)
+        g["present"] = await db.attendance.count_documents({**day, "status": "present"}) if g["recorded"] else 0
+    return given
+
+
+class LessonGiven(BaseModel):
+    group_id: str
+    date: Optional[str] = None  # فارغ = لم يُعطَ
+
+
+@api_router.put("/curriculum/entries/{entry_id}/given")
+async def set_lesson_given(entry_id: str, data: LessonGiven, current_user: dict = Depends(get_current_user)):
+    """المشرف (أو المدير) يحدّد اليوم الذي أعطى فيه الدرس لمجموعته."""
+    ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    group = await db.groups.find_one({"id": data.group_id}, {"_id": 0})
+    if not group:
+        raise HTTPException(status_code=404, detail="المجموعة غير موجودة")
+    if current_user["role"] == "sheikh" and current_user["user_id"] not in group_sheikh_ids(group):
+        raise HTTPException(status_code=403, detail="هذه المجموعة ليست من مجموعاتك")
+    entry = await db.curriculum_entries.find_one({"id": entry_id}, {"_id": 0, "curriculum_id": 1})
+    if not entry:
+        raise HTTPException(status_code=404, detail="الدرس غير موجود")
+    key = {"entry_id": entry_id, "group_id": data.group_id}
+    day = _valid_date(data.date, "تاريخ الدرس")
+    if not day:
+        await db.curriculum_given.delete_one(key)
+        return {"given": None}
+    if day > _jordan_today():
+        raise HTTPException(status_code=400, detail="لا يمكن اختيار يوم لم يأتِ بعد")
+    await db.curriculum_given.update_one(key, {"$set": {
+        "date": day, "curriculum_id": entry["curriculum_id"], "recorded_by": current_user["user_id"],
+        "updated_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+    return {"given": (await _given_lessons(key, current_user))[0]}
 
 @api_router.put("/curriculum/{curriculum_id}")
 async def update_curriculum(curriculum_id: str, data: CurriculumCreate, current_user: dict = Depends(get_current_user)):
@@ -7891,6 +8201,7 @@ async def delete_curriculum(curriculum_id: str, current_user: dict = Depends(get
     
     # Delete all entries
     await db.curriculum_entries.delete_many({"curriculum_id": curriculum_id})
+    await db.curriculum_given.delete_many({"curriculum_id": curriculum_id})
     
     return {"message": "تم حذف المنهج بنجاح"}
 
@@ -7960,6 +8271,7 @@ async def delete_curriculum_entry(entry_id: str, current_user: dict = Depends(ge
     result = await db.curriculum_entries.delete_one({"id": entry_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="الخطة غير موجودة")
+    await db.curriculum_given.delete_many({"entry_id": entry_id})
     
     return {"message": "تم حذف الخطة بنجاح"}
 
@@ -10831,7 +11143,8 @@ async def get_student_tasmee_history(student_id: str, term_id: Optional[str] = N
             "new_pages": rec.get("new_pages", rec.get("pages_count", 0) or 0),
             "review_pages": rec.get("review_pages", rec.get("partial_review_pages", 0) or 0),
             "juz_number": rec.get("juz_number"),
-            "passed": rec.get("passed_minimum") or rec.get("passed_review_minimum"),
+            "sard_juz": rec.get("sard_juz"), "sard_errors": rec.get("sard_errors"),
+            "passed": _rec_passed(rec),
             "did_not_recite": rec.get("did_not_recite", False),
             "notes": rec.get("notes")
         })
@@ -11050,7 +11363,7 @@ async def export_all_students_excel(term_id: Optional[str] = None, current_user:
             if rec.get("did_not_recite"):
                 status_text = "لم يسمع"
                 fmt = danger_format
-            elif rec.get("passed_minimum") or rec.get("passed_review_minimum"):
+            elif _rec_passed(rec):
                 status_text = "اجتاز"
                 fmt = success_format
             else:
@@ -11287,7 +11600,7 @@ async def export_student_excel(student_id: str, term_id: Optional[str] = None, c
         if rec.get("did_not_recite"):
             status_text = "لم يسمع"
             fmt = danger_format
-        elif rec.get("passed_minimum") or rec.get("passed_review_minimum"):
+        elif _rec_passed(rec):
             status_text = "اجتاز"
             fmt = success_format
         else:
@@ -11357,6 +11670,9 @@ def _recitation_summary_ar(rec: dict) -> str:
         parts.append(f"مراجعة جزئية: جزء {partial_juz}" + (f" ({partial_pages} صفحة)" if partial_pages else ""))
     elif not review_juz and (rec.get("review_pages") or 0):
         parts.append(f"مراجعة: {rec.get('review_pages')} صفحة")
+
+    if rec.get("sard_juz"):
+        parts.append(_sard_text(rec))
 
     # احتياط للسجلات القديمة
     if not parts and (rec.get("pages_count") or 0):
@@ -11471,7 +11787,7 @@ async def export_student_recitations_excel(
 
         if rec.get("did_not_recite"):
             status_text, fmt = "لم يسمّع", danger_format
-        elif rec.get("passed_minimum") or rec.get("passed_review_minimum"):
+        elif _rec_passed(rec):
             status_text, fmt = "اجتاز", success_format
         else:
             status_text, fmt = "لم يجتز", warning_format
@@ -13363,7 +13679,7 @@ async def groups_overview(date: Optional[str] = None, current_user: dict = Depen
     recs = await db.recitations.find({"student_id": {"$in": sids}, "record_date": day},
                                      {"_id": 0, "student_id": 1, "did_not_recite": 1, "sheikh_id": 1,
                                       "recorded_by": 1, "new_pages": 1, "pages_count": 1, "review_pages": 1,
-                                      "review_juz": 1, "partial_review_pages": 1, "juz_number": 1,
+                                      "review_juz": 1, "partial_review_pages": 1, "juz_number": 1, "sard_juz": 1,
                                       "page_from": 1, "page_to": 1}).to_list(20000)
 
     is_saturday = day_d.weekday() == 5
@@ -13438,6 +13754,7 @@ async def groups_overview(date: Optional[str] = None, current_user: dict = Depen
                 "new_juz": new_juz,
                 "review_pages": sum((r.get("review_pages") or 0) for r in rl),
                 "review_juz": rev_juz,
+                "sard_juz": sorted({j for r in rl for j in (r.get("sard_juz") or [])}),
                 "sheet": {"week_start": sheet["week_start"], "points": sheet.get("points_earned", 0)} if sheet else None,
             })
         total = len(g_students)

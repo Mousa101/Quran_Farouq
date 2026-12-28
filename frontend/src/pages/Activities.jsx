@@ -10,10 +10,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Calendar, Plus, Trash2, MapPin, Clock, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDate as fmtDate } from '../lib/utils';
+import ActivitiesPhone from '../components/mobile/ActivitiesPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const Activities = () => {
+const ActivitiesDesktop = () => {
   const { user } = useAuth();
   const [activities, setActivities] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -305,5 +307,7 @@ const Activities = () => {
     </div>
   );
 };
+
+const Activities = () => (useIsPhone() ? <ActivitiesPhone /> : <ActivitiesDesktop />);
 
 export default Activities;

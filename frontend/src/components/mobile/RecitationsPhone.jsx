@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BookOpen, ClipboardList, MoreVertical, RefreshCw, Trash2, User, Users } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu';
+import { sardText } from '../../lib/recitation';
 import DayBar from './DayBar';
 
 const STATUS = {
@@ -11,7 +12,7 @@ const STATUS = {
   absent: { label: 'غائب', dot: 'bg-orange-300/70', text: 'text-orange-700 dark:text-orange-200/80' },
 };
 
-// ما سُمّع في سطر واحد: حفظ ثم مراجعة ثم النقاط
+// ما سُمّع في سطر واحد: حفظ ثم مراجعة ثم سرد ثم النقاط
 const summary = (rec) => {
   if (rec.did_not_recite) return 'لم يسمّع';
   const parts = [];
@@ -21,6 +22,7 @@ const summary = (rec) => {
   }
   if (rec.review_juz?.length) parts.push(`مراجعة: ${[...rec.review_juz].sort((a, b) => a - b).join('، ')}`);
   if (rec.partial_review_pages > 0) parts.push(`مراجعة ${rec.partial_review_pages} ص من جزء ${rec.partial_review_juz}`);
+  if (sardText(rec)) parts.push(sardText(rec));
   return [...parts, `${rec.points_earned || 0} نقطة`].join(' · ');
 };
 

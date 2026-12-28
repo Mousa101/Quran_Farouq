@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, BarChart3, SlidersHorizontal, Star } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, BarChart3, FileDown, SlidersHorizontal, Star } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useKept, usePageData } from '../../hooks/usePhonePage';
 import { countAr } from '../../lib/arabicCount';
@@ -14,7 +14,8 @@ import { card, LoadFailed } from './HomeParts';
 import { Empty, Loading, Pick, SearchBox, secondary, Segments, studentsText } from './ListParts';
 import PhoneSheet, { MainButton, SideButton } from './PhoneSheet';
 import { GroupsTab, TeachersTab } from './StatsCompare';
-import { ExcelButton, PAGES, placesOf, POINTS, RankRow, RECITATIONS, together } from './StatsParts';
+import { PAGES, placesOf, POINTS, RankRow, RECITATIONS, together } from './StatsParts';
+import StatsReport from './StatsReport';
 import StatsWeeks from './StatsWeeks';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -97,6 +98,7 @@ const StudentsTab = ({ group, groupsCount, filters, setFilters, filtering, setFi
   const [order, setOrder] = useKept('stats-order', 'desc');
   const [period, setPeriod] = useKept('stats-period', 'term');
   const [search, setSearch] = useKept('stats-search', '');
+  const [reporting, setReporting] = useState(false);
   const params = { group_id: group || undefined, competition: filters.competition || undefined, admin_test: filters.adminTest || undefined, tracking_period: metric.startsWith('tracking') ? period : 'term' };
   const { data, failed } = usePageData(`${user.id}:stats:${JSON.stringify(params)}`, () => get('/reports/student-stats', params).then((r) => r.rows));
 
@@ -131,10 +133,12 @@ const StudentsTab = ({ group, groupsCount, filters, setFilters, filtering, setFi
                 value={metric === 'name' ? r.total_memorization : r[metric]} kind={metric === 'name' ? PAGES : METRICS[metric][1]} share={isText(metric) ? undefined : (r[metric] || 0) / top} />
             ))}
           </ol>
-          <ExcelButton path="/export/student-stats" name="إحصائيات_الطلاب" testId="stats-excel" params={{ ...params, grade: filters.grade || undefined, min_average: Number.isNaN(min) ? undefined : min, sort_by: metric, order }} />
+          <button type="button" onClick={() => setReporting(true)} data-testid="stats-excel" className={`${secondary} w-full`}><FileDown className="w-5 h-5 text-brand" />تقرير Excel</button>
         </>
       )}
       {pointsPage && <Link to="/points-manager" data-testid="stats-to-points" className={`${secondary} w-full`}><Star className="w-5 h-5 text-brand" />الترتيب حسب النقاط</Link>}
+      <StatsReport open={reporting} onClose={() => setReporting(false)} subtitle={`${studentsText(rows.length)}${Object.values(filters).some(Boolean) ? ' حسب التصفية' : ''}`}
+        params={{ group_id: params.group_id, competition: params.competition, admin_test: params.admin_test, grade: filters.grade || undefined, min_average: Number.isNaN(min) ? undefined : min, sort_by: metric, order }} />
       <FilterSheet open={filtering} filters={filters} onChange={setFilters} onClose={() => setFiltering(false)} count={rows.length} />
     </div>
   );

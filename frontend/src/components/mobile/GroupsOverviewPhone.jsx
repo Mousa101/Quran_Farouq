@@ -8,6 +8,7 @@ import { usePolling } from '../../hooks/usePolling';
 import { dayFromParams, jordanToday } from '../../lib/day';
 import { hiddenPathsFor } from '../../lib/navItems';
 import { can } from '../../lib/permissions';
+import { sardText } from '../../lib/recitation';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../ui/sheet';
 import DayBar from './DayBar';
 import { card, GROUP_STATUS, LoadFailed } from './HomeParts';
@@ -55,6 +56,7 @@ const StudentRow = ({ student: s, onOpen }) => {
   const work = [
     s.new_pages > 0 && `حفظ ${pages(s.new_pages, s.new_juz)}`,
     s.review_pages > 0 && `مراجعة ${pages(s.review_pages, s.review_juz)}`,
+    sardText(s),
   ].filter(Boolean);
   return (
     <li>

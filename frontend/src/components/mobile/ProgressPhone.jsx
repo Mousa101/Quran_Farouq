@@ -5,6 +5,7 @@ import { formatDate } from '../../lib/utils';
 import { card, LoadFailed, Section, StatTiles } from './HomeParts';
 import { Loading } from './ListParts';
 import { AMBER, RED } from './PhoneSheet';
+import { sardText } from '../../lib/recitation';
 import { ofPages } from './PlanParts';
 import { JuzMap, LogList } from './StudentParts';
 
@@ -13,7 +14,7 @@ const get = (path) => axios.get(`${API}${path}`).then((r) => r.data);
 
 const logRow = (r, i) => {
   const [text, tone] = r.did_not_recite ? ['لم تسمّع', AMBER] : r.passed ? ['اجتزت', 'text-brand'] : ['لم تجتز', RED];
-  const what = [r.new_pages > 0 && `حفظ ${ofPages(r.new_pages)}${r.juz_number ? ` من الجزء ${r.juz_number}` : ''}`, r.review_pages > 0 && `مراجعة ${ofPages(r.review_pages)}`].filter(Boolean).join('، ');
+  const what = [r.new_pages > 0 && `حفظ ${ofPages(r.new_pages)}${r.juz_number ? ` من الجزء ${r.juz_number}` : ''}`, r.review_pages > 0 && `مراجعة ${ofPages(r.review_pages)}`, sardText(r)].filter(Boolean).join('، ');
   return (
     <li key={r.id || i} className="min-h-[64px] px-4 py-2.5 flex items-center gap-3">
       <span className="flex-1 min-w-0">

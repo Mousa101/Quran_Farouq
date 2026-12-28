@@ -66,6 +66,7 @@ export const NAV_ITEMS = {
     { to: '/tracking-settings', icon: Settings, label: 'إعدادات ورق المتابعة' },
     { to: '/curriculum', icon: BookMarked, label: 'عرض المنهج' },
     { to: '/schedule', icon: CalendarDays, label: 'الجدول الدراسي' },
+    { to: '/activities', icon: Calendar, label: 'الأنشطة' },
     { to: '/sheikh-edit-profile', icon: UserCog, label: 'تعديل بياناتي' },
     { to: '/notifications', icon: Bell, label: 'الإشعارات' },
   ],

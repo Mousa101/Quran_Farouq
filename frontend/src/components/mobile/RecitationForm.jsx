@@ -57,8 +57,8 @@ const PlanLine = ({ hifz, onPlan }) => {
   );
 };
 
-const JuzPicker = ({ selected, weak, strong, onToggle }) => (
-  <div className="px-4 pb-3" data-testid="rec-juz-picker">
+const JuzPicker = ({ selected, weak, strong, onToggle, testId = 'rec-juz-picker' }) => (
+  <div className="px-4 pb-3" data-testid={testId}>
     <div className="grid grid-cols-6 gap-1.5">
       {ALL_JUZ.map((juz) => {
         const on = selected.includes(juz);
@@ -84,7 +84,8 @@ const RecitationForm = ({
 }) => {
   const [juzOpen, setJuzOpen] = useState(false);
   const [partialOpen, setPartialOpen] = useState(false);
-  useEffect(() => { if (open) { setJuzOpen(false); setPartialOpen(false); } }, [open, student?.id]);
+  const [sardOpen, setSardOpen] = useState(false);
+  useEffect(() => { if (open) { setJuzOpen(false); setPartialOpen(false); setSardOpen(false); } }, [open, student?.id]);
 
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
   const weak = student?.weak_juz || [];
@@ -93,8 +94,10 @@ const RecitationForm = ({
   const to = parseInt(form.page_to, 10);
   const pages = to >= from ? to - from + 1 : 0;
   const review = sorted(form.review_juz);
-  const passed = (form.has_new_memorization && form.passed_minimum) || (form.has_review && form.passed_review_minimum);
-  const nothing = !form.has_new_memorization && !form.has_review;
+  const sard = sorted(form.sard_juz);
+  const passed = (form.has_new_memorization && form.passed_minimum) || (form.has_review && form.passed_review_minimum) || (form.has_sard && form.passed_sard);
+  const nothing = !form.has_new_memorization && !form.has_review && !form.has_sard;
+  const noSardJuz = form.has_sard && !sard.length;
 
   // نبقي «إلى» بعد «من» حتى يطابق المعروض ما سيُحفظ
   const setFrom = (v) => set({ page_from: String(v), ...(v !== '' && !(to >= v) ? { page_to: String(v) } : {}) });
@@ -104,6 +107,8 @@ const RecitationForm = ({
     set({ has_review: on });
     if (on && !review.length && !form.partial_review_pages) setJuzOpen(true);
   };
+  const toggleSard = () => { set({ has_sard: !form.has_sard }); setSardOpen(!form.has_sard && !sard.length); };
+  const toggleSardJuz = (j) => set({ sard_juz: sard.includes(j) ? sard.filter((i) => i !== j) : [...sard, j] });
 
   return (
     <Sheet open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -118,15 +123,15 @@ const RecitationForm = ({
           <div className="flex-1 min-h-[320px] flex items-center justify-center" data-testid="rec-loading"><Loader2 className="w-7 h-7 animate-spin text-brand" /></div>
         ) : (
           <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4 space-y-3">
-            <div className="grid grid-cols-2 gap-2" role="group" aria-label="ماذا سمّع الطالب؟">
-              {[['has_new_memorization', 'حفظ جديد', () => set({ has_new_memorization: !form.has_new_memorization })], ['has_review', 'مراجعة', toggleReview]].map(([key, label, toggle]) => (
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="ماذا سمّع الطالب؟">
+              {[['has_new_memorization', 'حفظ جديد', () => set({ has_new_memorization: !form.has_new_memorization })], ['has_review', 'مراجعة', toggleReview], ['has_sard', 'سرد', toggleSard]].map(([key, label, toggle]) => (
                 <button key={key} type="button" aria-pressed={form[key]} onClick={toggle} data-testid={`rec-${key}`}
-                  className={`h-12 rounded-xl border font-bold flex items-center justify-center gap-2 ${form[key] ? 'btn-brand border-transparent' : 'border-border bg-card text-muted-foreground'}`}>
-                  {form[key] ? <Check className="w-5 h-5" /> : <Plus className="w-5 h-5" />}{label}
+                  className={`h-12 rounded-xl border font-bold flex items-center justify-center gap-1.5 ${form[key] ? 'btn-brand border-transparent' : 'border-border bg-card text-muted-foreground'}`}>
+                  {form[key] ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}{label}
                 </button>
               ))}
             </div>
-            {nothing && <p className="text-center text-sm text-muted-foreground py-4">اختر ما سمّعه الطالب: حفظ جديد، أو مراجعة، أو الاثنين.</p>}
+            {nothing && <p className="text-center text-sm text-muted-foreground py-4">اختر ما سمّعه الطالب: حفظ جديد أو مراجعة أو سرد، أو أكثر من واحد.</p>}
 
             {form.has_new_memorization && (
               <FormCard title={form.has_review ? 'الحفظ الجديد' : null} data-testid="rec-new-card">
@@ -174,6 +179,18 @@ const RecitationForm = ({
               </FormCard>
             )}
 
+            {form.has_sard && (
+              <FormCard title={form.has_new_memorization || form.has_review ? 'السرد' : null} data-testid="rec-sard-card">
+                <OpenRow label="الأجزاء" empty="اختر" bad={noSardJuz && !sardOpen} value={sard.join('، ')} open={sardOpen} onToggle={() => setSardOpen(!sardOpen)} testId="rec-sard-juz">
+                  <JuzPicker selected={sard} weak={weak} strong={strong} onToggle={toggleSardJuz} testId="rec-sard-picker" />
+                </OpenRow>
+                <FormRow label="الأخطاء" htmlFor="rec-sard-errors">
+                  <Stepper id="rec-sard-errors" label="أخطاء السرد" value={form.sard_errors} onChange={(v) => set({ sard_errors: v === '' ? 0 : v })} />
+                </FormRow>
+                <SwitchRow id="rec-sard-passed" label="اجتاز الحد الأدنى" hint="للسرد" checked={form.passed_sard} onChange={(v) => set({ passed_sard: v })} />
+              </FormCard>
+            )}
+
             {hifz && <PlanLine key={student?.id} hifz={hifz} onPlan={onPlan} />}
 
             <NoteField testId="rec" value={form.notes} onChange={(notes) => set({ notes })} placeholder="ملاحظة على التسميع" />
@@ -181,9 +198,9 @@ const RecitationForm = ({
         )}
 
         <footer className="px-4 py-3 border-t border-border">
-          <button type="button" onClick={onSave} disabled={saving || loading || nothing} data-testid="rec-save"
+          <button type="button" onClick={onSave} disabled={saving || loading || nothing || noSardJuz} data-testid="rec-save"
             className="btn-brand w-full h-[52px] rounded-2xl text-base font-bold flex items-center justify-center gap-2 disabled:opacity-40">
-            {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : `حفظ التسميع${passed ? ` · ${passPoints} نقطة` : ''}`}
+            {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : noSardJuz ? 'اختر أجزاء السرد' : `حفظ التسميع${passed ? ` · ${passPoints} نقطة` : ''}`}
           </button>
         </footer>
       </SheetContent>

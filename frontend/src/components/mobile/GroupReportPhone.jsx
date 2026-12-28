@@ -4,25 +4,14 @@ import { ChevronLeft, FileBarChart, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useKept, usePageData } from '../../hooks/usePhonePage';
 import { countAr } from '../../lib/arabicCount';
-import { jordanToday } from '../../lib/day';
-import { dateOfWeekDay, getCurrentWeekStart, toYmd } from '../../lib/trackingWeek';
-import { DateField, FormCard, FormRow, shortDate } from './FormParts';
+import { FormCard, shortDate } from './FormParts';
 import { card, Hero, HeroFigures, LoadFailed } from './HomeParts';
 import { Empty, Loading, Pick } from './ListParts';
 import { AMBER, RED } from './PhoneSheet';
+import { PeriodDates, periodProblem, PERIODS, rangeOf } from './ReportPeriod';
 import { ExcelButton } from './StatsParts';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-
-const PERIODS = [['week', 'هذا الأسبوع'], ['month', 'هذا الشهر'], ['last', 'الشهر الماضي'], ['days30', 'آخر 30 يومًا'], ['custom', 'فترة أخرى']];
-const rangeOf = (period) => {
-  const today = jordanToday();
-  const monthStart = `${today.slice(0, 8)}01`;
-  if (period === 'week') return [getCurrentWeekStart(), today];
-  if (period === 'days30') return [toYmd(dateOfWeekDay(today, -29)), today];
-  if (period === 'last') { const end = toYmd(dateOfWeekDay(monthStart, -1)); return [`${end.slice(0, 8)}01`, end]; }
-  return [monthStart, today];
-};
 
 const percent = (p) => (p == null ? '-' : `${p}%`);
 const tone = (p) => (p == null ? 'text-muted-foreground' : p >= 85 ? 'text-brand' : p >= 65 ? AMBER : RED);
@@ -100,9 +89,10 @@ const GroupReportPhone = () => {
   if (groups.length === 0) return <Empty icon={FileBarChart}>لا توجد مجموعات</Empty>;
 
   const group = groups.some((g) => g.id === picked) ? picked : groups[0].id;
-  const [from, to] = period === 'custom' ? custom : rangeOf(period);
+  const range = rangeOf(period, custom);
+  const [from, to] = range;
   const pickPeriod = (p) => { if (p === 'custom') setCustom([from, to]); setPeriod(p); }; // تبدأ من الفترة المعروضة
-  const problem = !from || !to ? 'اختر بداية الفترة ونهايتها' : from > to ? 'بداية الفترة بعد نهايتها' : '';
+  const problem = periodProblem(range);
 
   return (
     <div className="space-y-3" data-testid="group-report-phone">
@@ -111,10 +101,7 @@ const GroupReportPhone = () => {
         <Pick value={period} onChange={pickPeriod} label="الفترة" testId="report-period" className={groups.length > 1 ? 'w-40 shrink-0' : 'flex-1'} options={PERIODS} />
       </div>
       {period === 'custom' && (
-        <FormCard>
-          <FormRow label="من"><DateField id="report-from" label="من" value={from} onChange={(v) => setCustom([v, to])} /></FormRow>
-          <FormRow label="إلى"><DateField id="report-to" label="إلى" value={to} onChange={(v) => setCustom([from, v])} /></FormRow>
-        </FormCard>
+        <FormCard><PeriodDates dates={custom} onChange={setCustom} testId="report" /></FormCard>
       )}
       {problem ? <p className={`px-1 text-sm font-bold ${RED}`} data-testid="report-problem">{problem}</p> : <Report group={group} from={from} to={to} />}
     </div>

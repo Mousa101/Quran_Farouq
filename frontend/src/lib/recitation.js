@@ -1,3 +1,7 @@
+// السرد: الأجزاء التي سردها الطالب وأخطاؤه، أو '' إن لم يسرد
+export const sardText = (rec) => (rec.sard_juz?.length
+  ? `سرد ${rec.sard_juz.length === 1 ? 'الجزء' : 'الأجزاء'} ${rec.sard_juz.join('، ')}${rec.sard_errors == null ? '' : rec.sard_errors ? ` (الأخطاء: ${rec.sard_errors})` : ' بلا أخطاء'}` : '');
+
 // وصف موحّد لسجل التسميع: الحالة + المقدار (الجديد والمراجعة) بدون «undefined»
 export function describeRecitation(rec = {}) {
   if (rec.did_not_recite || rec.recitation_type === 'did_not_recite') {
@@ -23,5 +27,6 @@ export function describeRecitation(rec = {}) {
     if (extra.length) t += ` (${extra.join(' + ')})`;
     parts.push({ kind: 'review', text: t, passed: !!rec.passed_review_minimum });
   }
+  if (sardText(rec)) parts.push({ kind: 'sard', text: sardText(rec), passed: !!rec.passed_sard });
   return { status: parts.length ? 'سمّع' : 'تسميع', parts, recited: true };
 }

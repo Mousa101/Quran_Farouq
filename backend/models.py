@@ -369,6 +369,11 @@ class RecitationCreate(BaseModel):
     # Combined fields - حفظ جديد ومراجعة معاً
     has_new_memorization: bool = False  # هل يوجد حفظ جديد
     has_review: bool = False  # هل يوجد مراجعة
+    # السرد: أجزاء كاملة تُسمَّع متصلة
+    has_sard: bool = False
+    sard_juz: Optional[List[int]] = None
+    sard_errors: Optional[int] = Field(default=None, ge=0, le=999)
+    passed_sard: bool = False
     notes: Optional[str] = None
     # Legacy fields (for backward compatibility)
     pages_count: Optional[int] = None
@@ -399,6 +404,11 @@ class Recitation(BaseModel):
     # Combined fields
     has_new_memorization: bool = False
     has_review: bool = False
+    # السرد
+    has_sard: bool = False
+    sard_juz: Optional[List[int]] = None
+    sard_errors: Optional[int] = None
+    passed_sard: bool = False
     notes: Optional[str] = None
     points_earned: int = 0  # 20 نقطة لكل تسميع (فقط إذا اجتاز)
     # Legacy fields
@@ -483,6 +493,7 @@ class Activity(BaseModel):
     location: Optional[str] = None
     required_fee: Optional[float] = None
     required_points: Optional[int] = None
+    participants: List[str] = Field(default_factory=list)  # معرّفات الطلاب المشاركين
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

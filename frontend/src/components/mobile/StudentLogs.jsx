@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { sardText } from '../../lib/recitation';
 import { formatDate } from '../../lib/utils';
 import { formatMinutes, normalizeDaily, PRAYERS, WEEK_DAYS } from '../../lib/trackingWeek';
 import { AMBER, RED } from './PhoneSheet';
@@ -10,20 +11,22 @@ import { countsText, dayText, fullWeekText, isCounted, pointsText } from './Trac
 
 export const STATUS_TEXT = { present: ['حاضر', 'text-brand'], absent: ['غائب', RED], excused: ['غياب بعذر', AMBER] };
 
-// ما سمّعه في المرة الواحدة: الحفظ ثم المراجعة. failed: جزء لم يجتزه وقد اجتاز الآخر
+// ما سمّعه في المرة الواحدة: الحفظ ثم المراجعة ثم السرد. failed: جزء لم يجتزه وقد اجتاز غيره
+const passedAny = (r) => !!(r.passed_minimum || r.passed_review_minimum || r.passed_sard);
 export const recitedParts = (r) => {
   if (r.did_not_recite) return [];
   const parts = [];
   const fresh = r.new_pages || r.pages_count || 0;
   if (fresh > 0 || r.has_new_memorization) {
     const where = [r.juz_number && `من الجزء ${r.juz_number}`, r.page_from && r.page_to && `(${r.page_from === r.page_to ? r.page_from : `${r.page_from} إلى ${r.page_to}`})`].filter(Boolean).join(' ');
-    parts.push({ text: `حفظ ${fresh ? ofPages(fresh) : 'جديد'}${where && ` ${where}`}`, failed: r.passed_minimum === false && !!r.passed_review_minimum });
+    parts.push({ text: `حفظ ${fresh ? ofPages(fresh) : 'جديد'}${where && ` ${where}`}`, failed: r.passed_minimum === false && passedAny(r) });
   }
   const named = reviewText(r);
-  if (r.review_pages > 0 || named) parts.push({ text: `مراجعة ${named || ofPages(r.review_pages)}`, failed: r.passed_review_minimum === false && !!r.passed_minimum });
+  if (r.review_pages > 0 || named) parts.push({ text: `مراجعة ${named || ofPages(r.review_pages)}`, failed: r.passed_review_minimum === false && passedAny(r) });
+  if (sardText(r)) parts.push({ text: sardText(r), failed: !r.passed_sard && passedAny(r) });
   return parts;
 };
-export const recitedResult = (r) => (r.did_not_recite ? ['لم يسمّع', AMBER] : r.passed_minimum || r.passed_review_minimum ? ['اجتاز', 'text-brand'] : ['لم يجتز', RED]);
+export const recitedResult = (r) => (r.did_not_recite ? ['لم يسمّع', AMBER] : passedAny(r) ? ['اجتاز', 'text-brand'] : ['لم يجتز', RED]);
 
 export const recitationRow = (r) => {
   const [text, tone] = recitedResult(r);

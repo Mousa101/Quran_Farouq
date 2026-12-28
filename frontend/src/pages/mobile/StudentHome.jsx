@@ -30,6 +30,7 @@ const Activity = ({ activity: a }) => {
       <p className="text-sm text-brand">{formatDate(a.date, { withWeekday: true })}{a.time && `، ${a.time}`}{a.end_time && ` إلى ${a.end_time}`}{a.location && `، ${a.location}`}</p>
       {a.description && <p className="mt-1 text-sm leading-6 text-muted-foreground whitespace-pre-line">{a.description}</p>}
       {terms && <p className="mt-1 text-sm text-foreground">المطلوب: {terms}</p>}
+      {a.joined && <p className="mt-1 text-sm font-bold text-brand" data-testid="home-joined">أنت من المشاركين</p>}
     </li>
   );
 };
