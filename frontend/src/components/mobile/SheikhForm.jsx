@@ -7,16 +7,18 @@ import { TeacherFields, teacherProblem, yearsValue } from './DataFields';
 import { FormCard, OpenRow, PasswordField, TextField } from './FormParts';
 import { Pick } from './ListParts';
 import PhoneSheet, { AMBER, MainButton } from './PhoneSheet';
+import { PhotoField } from './ProfileParts';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-const DETAILS = ['student_phone', 'specialization', 'experience_years', 'mosque_name', 'birth_date'];
+const DETAILS = ['profile_image', 'student_phone', 'specialization', 'experience_years', 'mosque_name', 'birth_date', 'join_date'];
 const EMPTY = { name: '', email: '', password: '', group_id: '', ...Object.fromEntries(DETAILS.map((k) => [k, ''])) };
 
-// إضافة مشرف في الجوال: بيانات الدخول ومجموعته، والباقي اختياري. الحساب يعمل فورًا
+// إضافة مشرف في الجوال: بيانات الدخول ومجموعته، والباقي اختياري: نفس ما يُكتب عند إنشاء الحساب. الحساب يعمل فورًا
 const SheikhForm = ({ open, groups, onClose, onSaved }) => {
   const [form, setForm] = useState(EMPTY);
   const [more, setMore] = useState(false);
   const [checked, setChecked] = useState(false); // بعد أول محاولة حفظ تُعلَّم الحقول الناقصة
+  const [reading, setReading] = useState(false);
   const [busy, save] = useSave();
   useEffect(() => { if (open) { setForm(EMPTY); setMore(false); setChecked(false); } }, [open]);
 
@@ -46,7 +48,7 @@ const SheikhForm = ({ open, groups, onClose, onSaved }) => {
   const teachers = (group?.sheikh_names || []).join(' و');
   return (
     <PhoneSheet open={open} onClose={onClose} busy={busy} title="مشرف جديد" testId="sheikh-form"
-      footer={<MainButton onClick={submit} busy={busy} data-testid="sheikh-save">إضافة المشرف</MainButton>}>
+      footer={<MainButton onClick={submit} busy={busy} disabled={reading} data-testid="sheikh-save">إضافة المشرف</MainButton>}>
       <TextField label="اسم المشرف" value={form.name} onChange={(e) => set({ name: e.target.value })} bad={bad('name')} className="font-bold" data-testid="sheikh-name" />
       <TextField label="البريد الإلكتروني (للدخول)" value={emailLocalPart(form.email)} onChange={(e) => set({ email: buildEmail(e.target.value) })} bad={bad('email')}
         dir="ltr" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="example" suffix={EMAIL_DOMAIN} data-testid="sheikh-email" />
@@ -58,7 +60,10 @@ const SheikhForm = ({ open, groups, onClose, onSaved }) => {
       </div>
       <FormCard>
         <OpenRow label="بيانات أخرى" value={written ? `${written} من ${DETAILS.length}` : ''} empty="الهاتف والتخصص..." open={more} onToggle={() => setMore(!more)} testId="sheikh-more">
-          <div className="px-3 pb-3 space-y-3"><TeacherFields joined={false} form={form} set={set} checked={checked} /></div>
+          <div className="px-3 pb-3 space-y-3">
+            <PhotoField role="sheikh" value={form.profile_image} onChange={(profile_image) => set({ profile_image })} reading={reading} setReading={setReading} />
+            <TeacherFields form={form} set={set} checked={checked} />
+          </div>
         </OpenRow>
       </FormCard>
     </PhoneSheet>

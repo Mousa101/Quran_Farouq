@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { BookOpen, ChevronLeft, UserCheck, WifiOff } from 'lucide-react';
 import { TONES } from '../../lib/phoneNav';
 import { retryLoad } from '../../lib/retryLoad';
+import { Num } from './HomeStage';
 
 // أجزاء الشاشة الرئيسية في الجوال (المدير والمشرف والطالب)
 
@@ -18,10 +19,10 @@ export const Ring = ({ value, label }) => {
       <svg viewBox="0 0 80 80" className="w-full h-full -rotate-90" aria-hidden="true">
         <circle cx="40" cy="40" r={r} fill="none" stroke="currentColor" strokeWidth="7" className="opacity-25" />
         <circle cx="40" cy="40" r={r} fill="none" stroke="currentColor" strokeWidth="7" strokeLinecap="round"
-          strokeDasharray={length} strokeDashoffset={length * (1 - pct / 100)} className={pct === 0 ? 'opacity-0' : ''} />
+          strokeDasharray={length} strokeDashoffset={length * (1 - pct / 100)} className={pct === 0 ? 'opacity-0' : 'ring-fill'} />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-        <span className="text-lg font-bold">{pct}%</span>
+        <span className="text-lg font-bold"><Num value={`${pct}%`} /></span>
         {label && <span className="text-[10px] mt-1 opacity-90">{label}</span>}
       </div>
     </div>
@@ -37,7 +38,7 @@ export const HeroFigures = ({ items }) => (
   <div className={`grid gap-2 mt-4 ${['', 'grid-cols-1', 'grid-cols-2'][items.length] || 'grid-cols-3'}`}>
     {items.map((i) => (
       <div key={i.label} className="rounded-xl bg-black/20 py-2 text-center">
-        <p className="text-lg font-bold leading-6">{i.value}</p>
+        <p className="text-lg font-bold leading-6"><Num value={i.value} /></p>
         <p className="text-[11px] opacity-85">{i.label}</p>
       </div>
     ))}
@@ -60,7 +61,7 @@ export const StatTiles = ({ items, cols = 'grid-cols-3' }) => (
     {items.map((i) => {
       const body = (
         <>
-          <p className="text-xl font-bold text-foreground leading-7">{i.value}</p>
+          <p className="text-xl font-bold text-foreground leading-7"><Num value={i.value} /></p>
           <p className="text-[11px] leading-4 text-muted-foreground">{i.label}</p>
         </>
       );
@@ -130,7 +131,7 @@ export const TodayHero = ({ overview }) => {
       <div className="flex items-center gap-4">
         <div className="flex-1 min-w-0">
           <p className="text-sm opacity-85">حضور {overview.day_name}{!overview.is_lesson_day && ' (ليس يوم دوام)'}</p>
-          <p className="mt-1 text-4xl font-bold leading-tight">{t.present || 0}<span className="text-lg font-medium opacity-85"> من {t.students || 0}</span></p>
+          <p className="mt-1 text-4xl font-bold leading-tight"><Num value={t.present || 0} /><span className="text-lg font-medium opacity-85"> من {t.students || 0}</span></p>
         </div>
         <Ring value={percent(t.present || 0, t.students || 0)} label="حضور" />
       </div>

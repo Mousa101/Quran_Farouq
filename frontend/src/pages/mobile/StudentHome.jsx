@@ -8,6 +8,7 @@ import { getCurrentWeekStart } from '../../lib/trackingWeek';
 import { formatDate } from '../../lib/utils';
 import AnnouncementCards from '../../components/mobile/AnnouncementCards';
 import { AlertList, card, HeroSkeleton, LoadFailed, Section } from '../../components/mobile/HomeParts';
+import { HomeStage } from '../../components/mobile/HomeStage';
 import { secondary } from '../../components/mobile/ListParts';
 import { nextNewText, reviewText } from '../../components/mobile/PlanParts';
 import { StudentHero } from '../../components/mobile/StudentParts';
@@ -54,7 +55,7 @@ const StudentHome = () => {
   const shortcuts = [['/my-points', 'نقاطي', Star], ['/my-progress', 'تقدّمي', Trophy]].filter(([to]) => shown(to));
 
   return (
-    <div className="space-y-5" data-testid="student-home">
+    <HomeStage data-testid="student-home">
       <AnnouncementCards />
       {stats ? (
         <StudentHero title={`أهلًا ${user.name}`} stats={stats} hifz={hifz} />
@@ -91,7 +92,7 @@ const StudentHome = () => {
           <ul className={`${card} divide-y divide-border`}>{upcoming.map((a) => <Activity key={a.id} activity={a} />)}</ul>
         </Section>
       )}
-    </div>
+    </HomeStage>
   );
 };
 

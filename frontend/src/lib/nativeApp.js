@@ -8,6 +8,23 @@ export const isNativeApp = () => !!bridge();
 export const FILE_SAVED_EVENT = 'app:file-saved';
 export const BACK_EVENT = 'app:back';
 
+// شاشة بداية التطبيق تغطي الموقع حتى تجهز أول شاشة (appReady)، وحركة الافتتاح تنتظر انكشافه (pageShown).
+// في المتصفح ومع نسخة أقدم من التطبيق لا يوجد ما يُنتظر
+let shown = Promise.resolve();
+let uncover;
+export const pageShown = () => shown;
+export const appReady = () => {
+  if (!uncover) return;
+  setTimeout(uncover, 3000); // لا تبقى الصفحة ساكنة إن لم يصل الرد
+  bridge().ready().then(uncover, uncover);
+};
+const waitForSplash = () => {
+  if (!bridge().ready) return;
+  const page = document.documentElement.classList;
+  page.add('under-splash');
+  shown = new Promise((resolve) => { uncover = () => { page.remove('under-splash'); resolve(); }; });
+};
+
 export const openSavedFile = (file) => bridge().openFile(file);
 export const shareSavedFile = (file) => bridge().shareFile(file);
 
@@ -116,6 +133,7 @@ const refreshWhenStale = () => {
 export const setupNativeApp = () => {
   if (!isNativeApp()) return;
   document.documentElement.classList.add('native-app');
+  waitForSplash();
   patchDownloads();
   window.print = () => { bridge().print({ title: document.title }).catch(() => {}); };
   window.__nativeBack = nativeBack;

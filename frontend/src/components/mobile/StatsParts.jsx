@@ -33,12 +33,14 @@ const Figure = ({ value, kind }) => {
   );
 };
 
-// place: undefined يخفي عمود المرتبة. share: طول الشريط (0 إلى 1)، undefined يخفيه. notes: ما يُكتب تحت الاسم، كل نص في سطر
-export const RankRow = ({ to, place, name, notes, share, value, kind, testId }) => {
-  const Row = to ? Link : 'div';
+// place: undefined يخفي عمود المرتبة. share: طول الشريط (0 إلى 1)، undefined يخفيه. notes: ما يُكتب تحت الاسم، كل نص في سطر.
+// to: صفحة يفتحها الصف، أو onClick
+export const RankRow = ({ to, onClick, place, name, notes, share, value, kind, testId }) => {
+  const Row = to ? Link : onClick ? 'button' : 'div';
+  const opens = to || onClick;
   return (
     <li>
-      <Row {...(to && { to })} data-testid={testId} className={`min-h-[64px] px-3 py-2 flex items-center gap-3 ${to ? 'active:bg-muted' : ''}`}>
+      <Row {...(to && { to })} {...(onClick && { onClick, type: 'button' })} data-testid={testId} className={`w-full min-h-[64px] px-3 py-2 flex items-center gap-3 text-right ${opens ? 'active:bg-muted' : ''}`}>
         {place !== undefined && <span className="w-7 text-center text-sm font-bold text-muted-foreground shrink-0" data-testid="stats-place">{place ?? '-'}</span>}
         <span className="flex-1 min-w-0">
           <span className="block truncate font-bold text-foreground">{name}</span>
@@ -46,7 +48,7 @@ export const RankRow = ({ to, place, name, notes, share, value, kind, testId }) 
           {share !== undefined && <span className="block mt-1.5 h-1.5 rounded-full bg-muted overflow-hidden"><span className="block h-full rounded-full btn-brand" style={{ width: `${share * 100}%` }} /></span>}
         </span>
         <Figure value={value} kind={kind} />
-        {to && <ChevronLeft className="w-4 h-4 text-muted-foreground shrink-0" />}
+        {opens && <ChevronLeft className="w-4 h-4 text-muted-foreground shrink-0" />}
       </Row>
     </li>
   );

@@ -2,7 +2,7 @@ import { isValidPhone, normalizePhone, phoneError, PHONE_PLACEHOLDER, SCHOOL_GRA
 import { DateField, decimal, digits, FormCard, FormRow, TextField } from './FormParts';
 import { Pick } from './ListParts';
 
-// حقول البيانات الشخصية بعد الاسم: نفسها في «ملفي» وفي إنشاء الحساب.
+// حقول البيانات الشخصية بعد الاسم: نفسها في «ملفي» وفي إنشاء الحساب وفي الإضافة من الإدارة.
 // أسماء القيم كما في الخادم. checked: بعد أول محاولة حفظ تُعلَّم الحقول غير الصحيحة
 
 const MAX_YEARS = 50;
@@ -49,7 +49,7 @@ export const StudentFields = ({ own, joined, ...props }) => {
 };
 
 export const TeacherFields = (props) => {
-  const { form, set, checked, own, joined = true } = props;
+  const { form, set, checked, own } = props;
   return (
     <>
       <PhoneField name="student_phone" label={own ? 'هاتفي' : 'رقم الهاتف'} form={form} set={set} checked={checked} />
@@ -58,7 +58,7 @@ export const TeacherFields = (props) => {
       <Mosque {...props} />
       <FormCard>
         <Birth {...props} />
-        {joined && <Joined {...props} />}
+        <Joined {...props} />
       </FormCard>
     </>
   );

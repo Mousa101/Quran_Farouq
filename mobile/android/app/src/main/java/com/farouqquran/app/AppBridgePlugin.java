@@ -47,6 +47,12 @@ import java.io.OutputStream;
     permissions = @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }))
 public class AppBridgePlugin extends Plugin {
 
+    /** أول شاشة جاهزة: تنتهي شاشة البداية، ويُجاب الموقع عند انكشافه */
+    @PluginMethod
+    public void ready(PluginCall call) {
+        ((MainActivity) getActivity()).showPage(call::resolve);
+    }
+
     @PluginMethod
     public void saveFile(PluginCall call) {
         String name = safeName(call.getString("name", "ملف"));

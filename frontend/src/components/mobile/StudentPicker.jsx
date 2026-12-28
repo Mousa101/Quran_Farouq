@@ -12,6 +12,17 @@ export const Box = ({ on, round }) => (
   <span className={`w-6 h-6 border flex items-center justify-center shrink-0 ${round ? 'rounded-full' : 'rounded-[6px]'} ${on ? 'btn-brand border-transparent' : 'border-muted-foreground/50'}`}>{on && <Check className="w-4 h-4" />}</span>
 );
 
+// سطر يُعلَّم بالنقر عليه كله
+export const CheckRow = ({ on, onClick, label, hint, testId }) => (
+  <button type="button" role="checkbox" aria-checked={on} onClick={onClick} data-testid={testId} className="w-full min-h-[56px] px-4 py-2 flex items-center gap-3 text-right active:bg-muted">
+    <Box on={on} />
+    <span className="min-w-0">
+      <span className="block font-bold text-foreground">{label}</span>
+      {hint && <span className="block text-xs leading-5 text-muted-foreground">{hint}</span>}
+    </span>
+  </button>
+);
+
 const visible = (pool, groups, { search, from }) => pool.filter((s) => (
   !from || (from === 'none' ? !isGrouped(s, groups) && !isWaiting(s) : s.group_id === from)) && s.name.includes(search.trim()));
 

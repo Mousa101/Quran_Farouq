@@ -41,7 +41,7 @@ export const PhotoField = ({ value, onChange, role, reading, setReading }) => {
   };
   return (
     <div className="flex items-center gap-3">
-      <img src={avatarSrc(value, role)} onError={onAvatarError(role)} alt="صورتي" className={photoLook} />
+      <img src={avatarSrc(value, role)} onError={onAvatarError(role)} alt="الصورة الشخصية" className={photoLook} />
       <button type="button" onClick={() => picker.current.click()} disabled={reading} data-testid="profile-photo" className={`${secondary} flex-1`}>{reading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Camera className="w-5 h-5" />}{value ? 'تغيير الصورة' : 'إضافة صورة'}</button>
       {value && <button type="button" onClick={() => onChange('')} aria-label="إزالة الصورة" data-testid="profile-photo-remove" className={`${secondary} w-12 shrink-0`}><Trash2 className="w-5 h-5" /></button>}
       <input ref={picker} type="file" accept="image/*" onChange={choose} className="hidden" data-testid="profile-photo-input" />

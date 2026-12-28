@@ -37,6 +37,7 @@
             var el = event.target;
             if (!el || el.tagName !== 'SCRIPT' || el.src.indexOf(location.origin + '/static/') !== 0) return;
             var show = function () {
+              try { window.Capacitor.Plugins.AppBridge.ready(); } catch (e) { /* متصفح */ }
               document.getElementById('root').innerHTML =
                 '<div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:#020817;color:#f8fafc;font-family:sans-serif">' +
                 '<h1 style="font-size:20px">تعذّر تحميل الموقع</h1><p style="color:#94a3b8">تأكد من اتصال الإنترنت ثم أعد المحاولة.</p>' +

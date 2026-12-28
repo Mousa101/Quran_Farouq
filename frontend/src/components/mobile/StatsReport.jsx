@@ -8,7 +8,7 @@ import { FormCard, FormRow } from './FormParts';
 import { Pick, Segments } from './ListParts';
 import PhoneSheet, { MainButton, RED } from './PhoneSheet';
 import { PeriodDates, periodProblem, PERIODS, rangeOf } from './ReportPeriod';
-import { Box } from './StudentPicker';
+import { CheckRow } from './StudentPicker';
 
 // بنود التقرير بترتيب ظهورها فيه. تطابق REPORT_SECTIONS في الخادم
 const PARTS = [
@@ -28,16 +28,6 @@ const SUM_OR_AVERAGE = [['sum', 'المجموع'], ['average', 'المتوسط �
 const MODES = { prayers: SUM_OR_AVERAGE, sitting: SUM_OR_AVERAGE, review: [['all', 'مع التكرار'], ['once', 'بدون تكرار']] };
 const HINTS = { once: 'الجزء الذي رُوجع أكثر من مرة يُحسب مرة واحدة' };
 const START = { parts: ALL, modes: { prayers: 'sum', sitting: 'sum', review: 'all' }, period: 'term', custom: ['', ''] };
-
-const Check = ({ on, onClick, label, hint, testId }) => (
-  <button type="button" role="checkbox" aria-checked={on} onClick={onClick} data-testid={testId} className="w-full min-h-[56px] px-4 py-2 flex items-center gap-3 text-right active:bg-muted">
-    <Box on={on} />
-    <span className="min-w-0">
-      <span className="block font-bold text-foreground">{label}</span>
-      {hint && <span className="block text-xs leading-5 text-muted-foreground">{hint}</span>}
-    </span>
-  </button>
-);
 
 // تقرير Excel للطلاب المعروضين في الإحصائيات: يختار المدير بنوده كلها أو بعضها، ويبقى اختياره للمرة القادمة
 const StatsReport = ({ open, onClose, params, subtitle }) => {
@@ -74,12 +64,12 @@ const StatsReport = ({ open, onClose, params, subtitle }) => {
       </FormCard>
       {problem && <p className={`px-1 text-sm font-bold ${RED}`} data-testid="report-problem">{problem}</p>}
       <FormCard>
-        <Check on={all} onClick={() => set({ parts: all ? [] : ALL })} label="الكل" testId="report-all" />
+        <CheckRow on={all} onClick={() => set({ parts: all ? [] : ALL })} label="الكل" testId="report-all" />
         {PARTS.map(([part, label, hint]) => {
           const on = parts.includes(part);
           return (
             <div key={part}>
-              <Check on={on} label={label} hint={hint} testId={`report-part-${part}`} onClick={() => set({ parts: on ? parts.filter((p) => p !== part) : ALL.filter((p) => p === part || parts.includes(p)) })} />
+              <CheckRow on={on} label={label} hint={hint} testId={`report-part-${part}`} onClick={() => set({ parts: on ? parts.filter((p) => p !== part) : ALL.filter((p) => p === part || parts.includes(p)) })} />
               {on && MODES[part] && (
                 <div className="px-4 pb-3">
                   <Segments items={MODES[part]} value={modes[part]} onChange={(mode) => set({ modes: { ...modes, [part]: mode } })} label={label} testId={`report-${part}`} />

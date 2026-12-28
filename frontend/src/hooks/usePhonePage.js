@@ -37,13 +37,15 @@ export const useKept = (name, initial) => {
   return [value, setValue];
 };
 
-// العنصر المفتوح في الرابط (?param=id): زر الرجوع يغلقه، والرجوع من صفحة أخرى يعيد إليه
-export const useOpenItem = (param) => {
+// العنصر المفتوح في الرابط (?param=id): زر الرجوع يغلقه، والرجوع من صفحة أخرى يعيد إليه.
+// within: عنصر مفتوح يحتويه، فيبقى في الرابط معه
+export const useOpenItem = (param, within) => {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [params] = useSearchParams();
-  const open = (id) => navigate(`${pathname}?${param}=${id}`);
-  const close = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate(pathname, { replace: true }));
+  const base = within ? `${pathname}?${within}=${params.get(within)}` : pathname;
+  const open = (id) => navigate(`${base}${within ? '&' : '?'}${param}=${id}`);
+  const close = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate(base, { replace: true }));
   return [params.get(param), open, close];
 };
 

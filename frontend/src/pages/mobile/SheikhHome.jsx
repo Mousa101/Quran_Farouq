@@ -6,6 +6,7 @@ import { hiddenPathsFor } from '../../lib/navItems';
 import { countAr } from '../../lib/arabicCount';
 import AnnouncementCards from '../../components/mobile/AnnouncementCards';
 import { AlertList, card, Hero, HeroFigures, HeroSkeleton, LoadFailed, Ring, Section } from '../../components/mobile/HomeParts';
+import { HomeStage, Num } from '../../components/mobile/HomeStage';
 import { AMBER } from '../../components/mobile/PhoneSheet';
 
 // أرقام اليوم لكل طلاب المشرف. قبل التسجيل لا نعرض «0 حضور» كأن الجميع غاب
@@ -20,7 +21,7 @@ const Today = ({ overview }) => {
         <div className="flex-1 min-w-0">
           <p className="text-sm opacity-85">حضور {overview.day_name}</p>
           {started
-            ? <p className="mt-1 text-4xl font-bold leading-tight">{t.present}<span className="text-lg font-medium opacity-85"> من {t.students}</span></p>
+            ? <p className="mt-1 text-4xl font-bold leading-tight"><Num value={t.present} /><span className="text-lg font-medium opacity-85"> من {t.students}</span></p>
             : <p className="mt-1 text-2xl font-bold leading-tight">{overview.is_lesson_day ? 'لم يُسجّل بعد' : 'ليس يوم دوام'}</p>}
         </div>
         {started && <Ring value={(t.present / t.students) * 100} label="حضور" />}
@@ -77,7 +78,7 @@ const SheikhHome = () => {
     .sort((a, b) => pending(b) - pending(a)); // المكتملة آخرًا
 
   return (
-    <div className="space-y-5" data-testid="sheikh-home">
+    <HomeStage data-testid="sheikh-home">
       <AnnouncementCards />
       {today ? groups.length > 0 && <Today overview={today} /> : failed ? <LoadFailed /> : <HeroSkeleton />}
       {today && failed && <LoadFailed />}
@@ -107,7 +108,7 @@ const SheikhHome = () => {
         tasks?.open > 0 && shown('/my-tasks') && { to: '/my-tasks', icon: ClipboardCheck, tone: 'amber', text: `${countAr(tasks.open, ['مهمة واحدة', 'مهمتان', 'مهام', 'مهمة'])} من الإدارة${tasks.overdue > 0 ? ` (متأخرة: ${tasks.overdue})` : ''}` },
         waiting > 0 && shown('/initial-assessment') && { to: '/initial-assessment', icon: ClipboardList, tone: 'blue', text: `${countAr(waiting, ['طالب واحد', 'طالبان', 'طلاب', 'طالبًا'])} بحاجة إلى تقييم` },
       ]} />
-    </div>
+    </HomeStage>
   );
 };
 

@@ -24,7 +24,7 @@ const roleOf = (u, me) => (u.id === me ? 'حسابك' : u.is_assistant ? 'مدي
 const pageOf = (u) => {
   if (u.role === 'student') return `/student/${u.id}`;
   if (u.role === 'sheikh') return `/sheikh-management?sheikh=${u.id}`;
-  if (u.is_assistant) return '/admin-accounts';
+  if (u.is_assistant) return `/admin-accounts?assistant=${u.id}`;
   return isWaiting(u) ? '/pending-students' : '';
 };
 

@@ -5,6 +5,7 @@ import { can, canOpenRoute, OWNER } from '../../lib/permissions';
 import { formatDate } from '../../lib/utils';
 import { countAr } from '../../lib/arabicCount';
 import { AlertList, GroupToday, HeroSkeleton, LoadFailed, Section, StatTiles, TodayHero } from '../../components/mobile/HomeParts';
+import { HomeStage } from '../../components/mobile/HomeStage';
 
 const MAX_GROUPS = 6;
 // الأحوج للمتابعة أولًا
@@ -25,7 +26,7 @@ const AdminHome = () => {
   const groups = [...(today?.groups || [])].sort((a, b) => ORDER[a.status] - ORDER[b.status]);
 
   return (
-    <div className="space-y-5" data-testid="admin-home">
+    <HomeStage data-testid="admin-home">
       {canOverview && (today ? <TodayHero overview={today} /> : failed ? <LoadFailed /> : <HeroSkeleton />)}
       {today && failed && <LoadFailed />}
 
@@ -67,7 +68,7 @@ const AdminHome = () => {
           ]} />
         </Section>
       )}
-    </div>
+    </HomeStage>
   );
 };
 

@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import AssistantsPhone from '../components/mobile/AssistantsPhone';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -15,7 +17,7 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const EMPTY_FORM = { name: '', email: '', password: '', permissions: [] };
 
 // حسابات المدراء المساعدين — المدير الرئيسي ينشئ الحساب ويحدّد الأقسام المسموحة له
-const AssistantAccounts = () => {
+const AccountsDesktop = () => {
   const { isDark } = useTheme();
   const [sections, setSections] = useState([]);
   const [assistants, setAssistants] = useState([]);
@@ -282,5 +284,7 @@ const AssistantAccounts = () => {
     </div>
   );
 };
+
+const AssistantAccounts = () => (useIsPhone() ? <AssistantsPhone /> : <AccountsDesktop />);
 
 export default AssistantAccounts;

@@ -1,6 +1,11 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import AuditLogPhone from '../components/mobile/AuditLogPhone';
+import { auditLabel } from '../lib/auditLog';
+import { isAssistant } from '../lib/permissions';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../components/ui/dialog';
@@ -23,8 +28,9 @@ const ACTIONS = {
   points_reset: { label: 'تصفير نقاط', color: 'bg-red-500/20 text-red-400', icon: RotateCcw },
 };
 
-const AuditLog = () => {
+const AuditDesktop = () => {
   const { isDark } = useTheme();
+  const { user } = useAuth();
   const [logs, setLogs] = useState([]);
   const [filter, setFilter] = useState('all');
   const [loading, setLoading] = useState(true);
@@ -78,10 +84,12 @@ const AuditLog = () => {
               <option value="all">كل العمليات</option>
               {Object.entries(ACTIONS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
             </select>
-            <Button variant="outline" onClick={() => setConfirmOpen(true)} className="border-red-500/40 text-red-400 hover:bg-red-500/10" data-testid="clear-audit-btn">
-              <Trash2 className="w-4 h-4 ml-1" />
-              تصفير السجل
-            </Button>
+            {!isAssistant(user) && (
+              <Button variant="outline" onClick={() => setConfirmOpen(true)} className="border-red-500/40 text-red-400 hover:bg-red-500/10" data-testid="clear-audit-btn">
+                <Trash2 className="w-4 h-4 ml-1" />
+                تصفير السجل
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -96,7 +104,7 @@ const AuditLog = () => {
           ) : (
             <div className="space-y-2">
               {logs.map((log) => {
-                const meta = ACTIONS[log.action] || { label: log.action, color: 'bg-slate-500/20 text-slate-400', icon: ScrollText };
+                const meta = ACTIONS[log.action] || { label: auditLabel(log), color: 'bg-slate-500/20 text-slate-400', icon: ScrollText };
                 const Icon = meta.icon;
                 return (
                   <div key={log.id} className={`p-3 rounded-lg flex items-start gap-3 ${isDark ? 'bg-slate-800/50' : 'bg-slate-50'}`}>
@@ -135,5 +143,7 @@ const AuditLog = () => {
     </div>
   );
 };
+
+const AuditLog = () => (useIsPhone() ? <AuditLogPhone /> : <AuditDesktop />);
 
 export default AuditLog;

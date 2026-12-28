@@ -68,7 +68,7 @@ const RegisterPhone = ({ role }) => {
 
   if (step === 1) {
     return (
-      <AuthPage title={TITLES[role]} backTo={loginPathFor(role)} onSubmit={next} data-testid="register-phone" footer={<div className="flex"><MainButton type="submit" data-testid="register-next">التالي</MainButton></div>}>
+      <AuthPage title={TITLES[role]} hint={`الخطوة 1 من 2. بعدها ${isStudent ? 'أرقام الهواتف والمدرسة' : 'هاتفك وتخصصك'} وباقي بياناتك.`} backTo={loginPathFor(role)} onSubmit={next} data-testid="register-phone" footer={<div className="flex"><MainButton type="submit" data-testid="register-next">التالي</MainButton></div>}>
         <TextField label="الاسم الكامل" value={form.name} onChange={(e) => set({ name: e.target.value })} bad={bad('name')} placeholder="الاسم الرباعي" autoComplete="name" className="font-bold" data-testid="register-name" />
         <EmailField value={emailLocalPart(form.email)} onChange={(v) => set({ email: buildEmail(v) })} bad={bad('email')} testId="register-email" />
         <PasswordField label="كلمة المرور" value={form.password} onChange={(e) => set({ password: e.target.value })} bad={bad('password')} testId="register-password" />
@@ -78,7 +78,7 @@ const RegisterPhone = ({ role }) => {
   }
   const Fields = isStudent ? StudentFields : TeacherFields;
   return (
-    <AuthPage title="بياناتك" hint={role === 'admin' ? 'كلها اختيارية.' : 'كلها اختيارية، وتقدر تكملها لاحقًا من «ملفي».'} backTo={loginPathFor(role)} onSubmit={submit} data-testid="register-phone"
+    <AuthPage title="بياناتك" hint={`الخطوة 2 من 2. كلها اختيارية${role === 'admin' ? '' : '، وتقدر تكملها لاحقًا من «ملفي»'}.`} backTo={loginPathFor(role)} onSubmit={submit} data-testid="register-phone"
       footer={<div className="flex"><MainButton type="submit" busy={busy} disabled={reading} data-testid="register-submit">إنشاء الحساب</MainButton></div>}>
       <PhotoField role={role} value={form.profile_image} onChange={(profile_image) => set({ profile_image })} reading={reading} setReading={setReading} />
       <Fields own joined form={form} set={set} checked={checked === 2} />

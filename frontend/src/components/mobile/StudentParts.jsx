@@ -4,6 +4,7 @@ import { formatDate } from '../../lib/utils';
 import { phonesOf } from './DataFields';
 import { FormCard } from './FormParts';
 import { card, Hero, HeroFigures, Ring } from './HomeParts';
+import { Num } from './HomeStage';
 import { secondary } from './ListParts';
 import { AMBER, RED } from './PhoneSheet';
 import { birthText } from './ProfileParts';
@@ -16,7 +17,7 @@ export const StudentHero = ({ title, stats, hifz }) => (
     <div className="flex items-center gap-4">
       <div className="flex-1 min-w-0">
         <p className="text-sm opacity-85 truncate">{title}</p>
-        <p className="mt-1 text-4xl font-bold leading-tight">{stats.memorization.total_memorized}<span className="text-lg font-medium opacity-85"> صفحة محفوظة</span></p>
+        <p className="mt-1 text-4xl font-bold leading-tight"><Num value={stats.memorization.total_memorized} /><span className="text-lg font-medium opacity-85"> صفحة محفوظة</span></p>
       </div>
       <Ring value={stats.memorization.percentage} label="من القرآن" />
     </div>

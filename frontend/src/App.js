@@ -85,10 +85,12 @@ import LessonObservations from './pages/LessonObservations';
 import InstallAppBanner from './components/InstallAppBanner';
 import GroupReport from './pages/GroupReport';
 import ConnectionLost from './components/ConnectionLost';
+import LoadingScreen from './components/LoadingScreen';
 import FeatureOffNote from './components/FeatureOffNote';
 import NativeFileSheet from './components/NativeFileSheet';
 import LessonBell from './components/LessonBell';
 import { hiddenPathsFor } from './lib/navItems';
+import { appReady } from './lib/nativeApp';
 import { phoneTitle, roleTabs } from './lib/phoneNav';
 import { ROLE_SLUGS, loginPathFor, registerPathFor, lastLoginPath } from './lib/authRoutes';
 import './App.css';
@@ -103,11 +105,7 @@ const ProtectedRoute = ({ children, allow }) => {
   const location = useLocation();
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   if (!user) {
@@ -223,12 +221,10 @@ const ChatMonitorRoute = () => (useIsPhone() ? <Navigate to="/chat" replace /> :
 function AppRoutes() {
   const { user, loading, connectionLost, retryConnection } = useAuth();
 
+  useEffect(() => { if (!loading) appReady(); }, [loading]);
+
   if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
+    return <LoadingScreen />;
   }
 
   if (connectionLost && !user) {

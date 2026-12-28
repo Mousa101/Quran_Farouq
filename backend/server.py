@@ -2627,6 +2627,36 @@ async def competition_candidates(comp_id: str, group_id: Optional[str] = None,
     }
 
 
+@api_router.get("/competitions/{comp_id}/export")
+async def competition_export(comp_id: str, group_id: Optional[str] = None, eligible_only: bool = False,
+                             current_user: dict = Depends(get_current_user)):
+    """كشف المرشّحين Excel بترتيب الشاشة، وما ينقص غير المؤهل من المعايير الإلزامية."""
+    data = await competition_candidates(comp_id, group_id, None, current_user)
+    comp = await db.competitions.find_one({"id": comp_id}, {"_id": 0, "criteria": 1})
+    required = {k for k, c in (comp.get("criteria") or {}).items() if c and c.get("required")}
+    rows = [c for c in data["candidates"] if c["eligible"] or not eligible_only]
+    output = io.BytesIO()
+    wb = xlsxwriter.Workbook(output, {'in_memory': True})
+    title_f = wb.add_format({'bold': True, 'font_size': 15, 'align': 'center', 'bg_color': '#0d9488', 'font_color': 'white'})
+    head_f = wb.add_format({'bold': True, 'bg_color': '#1e3a5f', 'font_color': 'white', 'border': 1, 'align': 'center'})
+    cell_f = wb.add_format({'border': 1, 'align': 'center'})
+    sh = wb.add_worksheet('المرشّحون')
+    sh.right_to_left()
+    sh.merge_range('A1:K1', f'مرشّحو {data["competition"]["name"]} — المؤهلون {data["eligible_count"]} من {data["count"]}', title_f)
+    for c, h in enumerate(['#', 'الطالب', 'المجموعة', 'نسبة التطابق %', 'مؤهل', 'ينقصه', 'العمر', 'الأجزاء المحفوظة',
+                           'الأجزاء الضعيفة', 'نسبة الحضور %', 'النقاط']):
+        sh.write(2, c, h, head_f)
+    for i, r in enumerate(rows, 1):
+        m = r["metrics"]
+        missed = "، ".join(b["label"] for b in r["breakdown"] if not b["met"] and b["key"] in required)
+        sh.write_row(i + 2, 0, [i, r["name"], r["group_name"], r["match"], "نعم" if r["eligible"] else "لا", missed,
+                                "" if m["age"] is None else m["age"], m["memorized_juz"], m["weak_count"],
+                                m["attendance_rate"], m["points"]], cell_f)
+    sh.set_column('A:A', 5); sh.set_column('B:C', 26); sh.set_column('D:E', 14); sh.set_column('F:F', 34); sh.set_column('G:K', 16)
+    wb.close()
+    return _xlsx_response(output, "competition_candidates.xlsx")
+
+
 # ============== A2 - مقارنة أداء المشرفين ==============
 def _new_pages_of(r):
     np_ = r.get("new_pages") or 0
@@ -5505,23 +5535,87 @@ async def log_admin_action(admin: dict, action: str, target_type: str = None,
         logger.error(f"audit log failed: {e}")
 
 
+# أسماء حقول بيانات الطالب والمشرف كما تظهر في السجل
+FIELD_NAMES = {
+    "name": "الاسم", "student_phone": "الهاتف", "father_phone": "هاتف الأب", "mother_phone": "هاتف الأم",
+    "birth_date": "تاريخ الميلاد", "join_date": "تاريخ الالتحاق", "school_name": "المدرسة", "school_grade": "الصف",
+    "school_average": "المعدل", "mosque_name": "المسجد", "profile_image": "الصورة", "specialization": "التخصص",
+    "experience_years": "سنوات الخبرة", "previous_memorization_juz": "الأجزاء المحفوظة",
+    "previous_memorization_pages": "الصفحات المحفوظة", "tajweed_level": "مستوى التجويد",
+    "initial_assessment_done": "التقييم الأولي", "group_id": "المجموعة",
+}
+
+
+async def _student_edit_logs(limit: int) -> list:
+    """تعديلات المشرفين على بيانات الطلاب (create_audit_log): سطر لكل حقل، فتُجمع هنا عملية واحدة بشكل باقي السجل."""
+    rows = await db.audit_logs.aggregate([
+        {"$match": {"field_changed": {"$exists": True}}},
+        {"$match": {"$expr": {"$ne": ["$old_value", "$new_value"]}}},
+        {"$sort": {"timestamp": -1}},
+        {"$limit": limit * 5},
+        {"$project": {"_id": 0, "id": 1, "actor_id": 1, "target_student_id": 1, "field_changed": 1, "timestamp": 1,
+                      # الصورة محفوظة كاملة في السجلات القديمة: يكفي أنها تغيّرت
+                      **{k: {"$cond": [{"$eq": ["$field_changed", "profile_image"]}, "", f"${k}"]}
+                         for k in ("old_value", "new_value")}}},
+    ]).to_list(None)
+    if not rows:
+        return []
+    ids = {r["actor_id"] for r in rows} | {r["target_student_id"] for r in rows}
+    names = {u["id"]: u.get("name") async for u in db.users.find({"id": {"$in": list(ids)}}, {"_id": 0, "id": 1, "name": 1})}
+    clean = lambda v: "" if v in (None, "None", "[]") else str(v)
+    edits = {}
+    for r in rows:
+        old, new = clean(r.get("old_value")), clean(r.get("new_value"))
+        field = r["field_changed"]
+        if old == new and field != "profile_image":
+            continue
+        label = FIELD_NAMES.get(field, field)
+        if field in ("profile_image", "previous_memorization_juz", "initial_assessment_done", "group_id"):
+            text = label
+        elif not new:
+            text = f"{label}: مُسح ({old})"
+        else:
+            text = f"{label}: {old} ← {new}" if old else f"{label}: {new}"
+        key = (r["actor_id"], r["target_student_id"], r["timestamp"][:16])
+        edit = edits.setdefault(key, {
+            "id": r["id"], "admin_id": r["actor_id"], "admin_name": names.get(r["actor_id"]) or "مشرف محذوف",
+            "action": "student_edit", "target_type": "student", "target_id": r["target_student_id"],
+            "target_name": names.get(r["target_student_id"]) or "طالب محذوف", "details": [], "created_at": r["timestamp"]})
+        edit["details"].append(text)
+    return [{**e, "details": "، ".join(reversed(e["details"]))} for e in edits.values()]
+
+
+def _audit_text(log: dict) -> dict:
+    """نصوص السجل المكتوبة برموز (نوع الحساب، أسماء الحقول) تُعرض بالعربية، القديم منها والجديد."""
+    details = log.get("details") or ""
+    if log.get("action") == "password_reset":
+        for role, label in LOGIN_ROLE_LABELS.items():
+            details = details.replace(f"({role})", f"({label})")
+    elif log.get("action") == "user_update" and ": " in details:
+        title, fields = details.split(": ", 1)
+        details = f"{title}: " + "، ".join(FIELD_NAMES.get(f, f) for f in fields.split("، "))
+    return {**log, "details": details or None}
+
+
 @api_router.get("/admin/audit-logs")
-async def get_audit_logs(action: Optional[str] = None, limit: int = 200,
-                         current_user: dict = Depends(get_current_user)):
-    """N3 — عرض سجل عمليات المدير مع إمكانية التصفية حسب نوع العملية."""
+async def list_admin_actions(action: Optional[str] = None, limit: int = 200,
+                             current_user: dict = Depends(get_current_user)):
+    """N3 — سجل العمليات: ما قام به المدير والمساعدون، وتعديلات المشرفين على بيانات الطلاب."""
     ensure_role(current_user, "admin", "غير مصرح لك")
-    query = {}
-    if action:
-        query["action"] = action
-    logs = await db.audit_logs.find(query, {"_id": 0}).sort("created_at", -1).to_list(min(limit, 1000))
-    return {"count": len(logs), "logs": logs}
+    limit = max(1, min(limit, 1000))
+    query = {"action": action} if action else {"action": {"$exists": True}}
+    logs = await db.audit_logs.find(query, {"_id": 0}).sort("created_at", -1).to_list(limit)
+    if action in (None, "", "student_edit"):
+        logs = sorted(logs + await _student_edit_logs(limit), key=lambda x: str(x.get("created_at") or ""), reverse=True)[:limit]
+    return {"count": len(logs), "logs": [_audit_text(x) for x in logs]}
 
 
 @api_router.delete("/admin/audit-logs")
 async def clear_audit_logs(current_user: dict = Depends(get_current_user)):
-    """تصفير سجل العمليات بالكامل (للمدير فقط)."""
-    ensure_role(current_user, "admin", "فقط المدير يمكنه تصفير سجل العمليات")
+    """تصفير سجل العمليات بالكامل: للمدير الرئيسي وحده، حتى لا يمحو مساعد أثر ما فعله. ويبقى سطر يذكر من صفّره."""
+    await ensure_owner_admin(current_user)
     res = await db.audit_logs.delete_many({})
+    await log_admin_action(current_user, "audit_clear", "audit")
     return {"message": f"تم تصفير سجل العمليات ({res.deleted_count} عملية)", "deleted": res.deleted_count}
 
 
@@ -7130,6 +7224,7 @@ class AdminCreateStudent(BaseModel):
     school_grade: Optional[str] = None
     school_average: Optional[str] = None
     birth_date: Optional[str] = None
+    join_date: Optional[str] = None
     profile_image: Optional[str] = None
     group_id: Optional[str] = None
 
@@ -7161,6 +7256,7 @@ async def admin_create_student(data: AdminCreateStudent, current_user: dict = De
             school_grade=data.school_grade,
             school_average=data.school_average or None,
             birth_date=data.birth_date,
+            join_date=data.join_date or None,
             profile_image=data.profile_image,
             student_phone=data.student_phone,
             father_phone=data.father_phone,
@@ -7215,6 +7311,7 @@ class AdminCreateSheikh(BaseModel):
     student_phone: Optional[str] = None   # هاتف المشرف (نفس الحقل المستخدم في نماذج المشرف)
     mosque_name: Optional[str] = None      # يُكتب يدويًا
     birth_date: Optional[str] = None
+    join_date: Optional[str] = None
     specialization: Optional[str] = None
     experience_years: Optional[int] = None
     profile_image: Optional[str] = None
@@ -7249,6 +7346,7 @@ async def admin_create_sheikh(data: AdminCreateSheikh, current_user: dict = Depe
         role="sheikh",
         mosque_name=data.mosque_name,
         birth_date=data.birth_date,
+        join_date=data.join_date or None,
         profile_image=data.profile_image,
         student_phone=data.student_phone,
         is_active=True,
@@ -11076,9 +11174,11 @@ async def sheikh_update_student(student_id: str, data: SheikhUpdateStudent, curr
     if not update_data:
         return {"message": "لا توجد بيانات للتحديث"}
     
-    # إنشاء سجلات التدقيق
+    # إنشاء سجلات التدقيق: النموذج يرسل كل الحقول، فيُسجَّل ما تغيّر منها فقط
     for field, new_value in update_data.items():
-        old_value = str(student.get(field, ""))
+        old_value = "" if student.get(field) is None else str(student[field])
+        if old_value == ("" if new_value is None else str(new_value)):
+            continue
         await create_audit_log(
             actor_id=current_user["user_id"],
             actor_role=current_user["role"],
@@ -14223,6 +14323,8 @@ async def update_observation(obs_id: str, data: LessonObservationIn, current_use
         raise HTTPException(status_code=404, detail="الزيارة غير موجودة")
     doc = await _clean_observation(data)
     doc["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if doc["follow_up_date"] != old.get("follow_up_date"):
+        doc["follow_up_done"] = False  # موعد جديد لم تتم متابعته بعد
     await db.lesson_observations.update_one({"id": obs_id}, {"$set": doc})
     new = await db.lesson_observations.find_one({"id": obs_id}, {"_id": 0})
     if old.get("status") != "final" and new["status"] == "final":
@@ -14259,11 +14361,13 @@ async def acknowledge_observation(obs_id: str, data: ObservationAckIn, current_u
 @api_router.delete("/lesson-observations/{obs_id}")
 async def delete_observation(obs_id: str, current_user: dict = Depends(get_current_user)):
     ensure_role(current_user, "admin", "فقط الإدارة تحذف الزيارات")
-    obs = await db.lesson_observations.find_one({"id": obs_id}, {"_id": 0, "date": 1})
+    obs = await db.lesson_observations.find_one({"id": obs_id}, {"_id": 0, "date": 1, "sheikh_id": 1})
     if not obs:
         raise HTTPException(status_code=404, detail="الزيارة غير موجودة")
     await db.lesson_observations.delete_one({"id": obs_id})
-    await log_admin_action(current_user, "delete_observation", "lesson_observation", obs_id, obs.get("date"))
+    sheikh = await db.users.find_one({"id": obs.get("sheikh_id")}, {"_id": 0, "name": 1})
+    await log_admin_action(current_user, "delete_observation", "lesson_observation", obs_id, obs.get("date"),
+                           (sheikh or {}).get("name"))
     return {"message": "تم حذف الزيارة"}
 
 

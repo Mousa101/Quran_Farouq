@@ -11,6 +11,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog';
 import { formatDate as fmtDate } from '../lib/utils';
 import { useIsPhone } from '../hooks/useIsPhone';
+import VisitsAdminPhone from '../components/mobile/VisitsAdminPhone';
 import VisitsPhone from '../components/mobile/VisitsPhone';
 import {
   Eye, Plus, Loader2, Pencil, Trash2, Printer, CheckCircle2, CalendarClock, ClipboardCheck, Wand2, MessageSquare,
@@ -386,11 +387,10 @@ const LessonObservationsDesktop = () => {
   );
 };
 
-// تقارير المشرف لها شكل جوال؛ وبطاقة الزيارة التي يعبّئها المدير بشكلها الحالي
 const LessonObservations = () => {
   const { user } = useAuth();
-  const isPhone = useIsPhone();
-  return isPhone && user?.role === 'sheikh' ? <VisitsPhone /> : <LessonObservationsDesktop />;
+  if (!useIsPhone()) return <LessonObservationsDesktop />;
+  return user?.role === 'sheikh' ? <VisitsPhone /> : <VisitsAdminPhone />;
 };
 
 export default LessonObservations;

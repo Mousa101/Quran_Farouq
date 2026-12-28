@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useSave } from '../../hooks/usePhonePage';
 import { usePolling } from '../../hooks/usePolling';
 import { countAr } from '../../lib/arabicCount';
+import { avatarSrc, onAvatarError } from '../../lib/avatar';
 import { localPhone } from '../../lib/constants';
 import { isAssistant } from '../../lib/permissions';
 import { formatDate } from '../../lib/utils';
@@ -42,9 +43,12 @@ const PhoneInfo = ({ label, value }) => (value ? (
 const RequestSheet = ({ request: u, open, onClose, canActivate, onActivate, onReject, busy, onNewCode }) => (u ? (
   <Sheet open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
     <SheetContent side="bottom" dir="rtl" data-testid="pending-sheet" className={sheetClass}>
-      <header className="px-4 pt-4 pb-3 pl-14">
-        <SheetTitle className="text-right text-lg font-bold text-foreground break-words">{u.name}</SheetTitle>
-        <SheetDescription className="text-right text-sm text-muted-foreground">{ROLES[u.role]} · تاريخ الطلب {formatDate(u.created_at)}</SheetDescription>
+      <header className="px-4 pt-4 pb-3 pl-14 flex items-center gap-3">
+        {u.profile_image && <img src={avatarSrc(u.profile_image, u.role)} onError={onAvatarError(u.role)} alt="الصورة الشخصية" data-testid="pending-photo" className="w-16 h-16 rounded-full object-cover border border-border shrink-0" />}
+        <div className="min-w-0">
+          <SheetTitle className="text-right text-lg font-bold text-foreground break-words">{u.name}</SheetTitle>
+          <SheetDescription className="text-right text-sm text-muted-foreground">{ROLES[u.role]} · تاريخ الطلب {formatDate(u.created_at)}</SheetDescription>
+        </div>
       </header>
       <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4 space-y-3">
         <section className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-center">

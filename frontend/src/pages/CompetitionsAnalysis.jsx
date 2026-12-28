@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import CompetitionsPhone from '../components/mobile/CompetitionsPhone';
+import { CRITERIA, PRESETS } from '../lib/competitions';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -11,40 +14,9 @@ import { Trophy, Plus, Trash2, Edit, Award, ChevronDown, ChevronUp, Download, Fi
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-// معايير المسابقة القابلة للتخصيص (A8)
-const CRITERIA_META = [
-  { key: 'age', label: 'الفئة العمرية', fields: [{ name: 'min_age', label: 'أدنى عمر' }, { name: 'max_age', label: 'أقصى عمر' }] },
-  { key: 'memorized', label: 'الأجزاء المحفوظة', fields: [{ name: 'min_juz', label: 'أدنى أجزاء' }] },
-  { key: 'weak', label: 'الأجزاء الضعيفة', fields: [{ name: 'max_weak', label: 'أقصى ضعيف' }] },
-  { key: 'accuracy', label: 'دقة التسميع', fields: [{ name: 'max_avg_errors', label: 'أقصى متوسط أخطاء' }] },
-  { key: 'attendance', label: 'نسبة الحضور %', fields: [{ name: 'min_rate', label: 'أدنى نسبة %' }] },
-  { key: 'points', label: 'مجموع النقاط', fields: [{ name: 'min_points', label: 'أدنى نقاط' }] },
-  { key: 'tests', label: 'اجتياز الاختبارات', fields: [] },
-];
-
-const PRESETS = {
-  young_hafiz: {
-    age: { enabled: true, required: true, weight: 2, min_age: 8, max_age: 12 },
-    memorized: { enabled: true, required: true, weight: 2, min_juz: 3 },
-    weak: { enabled: true, required: false, weight: 1, max_weak: 0 },
-    accuracy: { enabled: true, required: false, weight: 1, max_avg_errors: 2 },
-    attendance: { enabled: true, required: false, weight: 1, min_rate: 70 },
-    tests: { enabled: true, required: false, weight: 1 },
-  },
-  annual: {
-    memorized: { enabled: true, required: true, weight: 3, min_juz: 5 },
-    weak: { enabled: true, required: false, weight: 1, max_weak: 0 },
-    accuracy: { enabled: true, required: false, weight: 2, max_avg_errors: 1 },
-    attendance: { enabled: true, required: false, weight: 1, min_rate: 70 },
-    points: { enabled: true, required: false, weight: 1, min_points: 100 },
-    tests: { enabled: true, required: false, weight: 1 },
-  },
-  custom: {},
-};
-
 const emptyForm = () => ({ name: '', type: 'young_hafiz', category: '', criteria: JSON.parse(JSON.stringify(PRESETS.young_hafiz)) });
 
-const CompetitionsAnalysis = () => {
+const CompetitionsDesktop = () => {
   const { isDark } = useTheme();
   const [competitions, setCompetitions] = useState([]);
   const [groups, setGroups] = useState([]);
@@ -317,7 +289,7 @@ const CompetitionsAnalysis = () => {
 
             <div className="space-y-2">
               <Label className={isDark ? 'text-slate-300' : 'text-slate-700'}>المعايير (فعّل، حدّد الحدود والأوزان)</Label>
-              {CRITERIA_META.map((meta) => {
+              {CRITERIA.map((meta) => {
                 const c = form.criteria[meta.key] || {};
                 return (
                   <div key={meta.key} className={`p-3 rounded-lg border ${isDark ? 'border-white/10 bg-slate-800/40' : 'border-slate-200 bg-slate-50'}`}>
@@ -358,5 +330,7 @@ const CompetitionsAnalysis = () => {
     </div>
   );
 };
+
+const CompetitionsAnalysis = () => (useIsPhone() ? <CompetitionsPhone /> : <CompetitionsDesktop />);
 
 export default CompetitionsAnalysis;
