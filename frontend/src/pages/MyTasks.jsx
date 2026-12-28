@@ -11,11 +11,13 @@ import { ClipboardCheck, PlayCircle, CheckCircle2, RotateCcw } from 'lucide-reac
 import { formatDate as fmtDate } from '../lib/utils';
 import { TASK_STATUS, TASK_PRIORITY } from '../lib/tasks';
 import { RichText } from '../components/RichText';
+import MyTasksPhone from '../components/mobile/MyTasksPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 // مهامي — المهام التي أسندتها الإدارة للمشرف (يغيّر حالتها ويكتب ملاحظة عند الإنجاز)
-const MyTasks = () => {
+const MyTasksDesktop = () => {
   const { isDark } = useTheme();
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -131,5 +133,7 @@ const MyTasks = () => {
     </div>
   );
 };
+
+const MyTasks = () => (useIsPhone() ? <MyTasksPhone /> : <MyTasksDesktop />);
 
 export default MyTasks;

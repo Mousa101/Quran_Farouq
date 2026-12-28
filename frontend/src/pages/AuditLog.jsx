@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../components/ui/dialog';
 import { toast } from 'sonner';
-import { ScrollText, Trash2, KeyRound, AlertTriangle, RotateCcw, Shield, MessageSquareX, SlidersHorizontal, Loader2 } from 'lucide-react';
+import { ScrollText, Trash2, KeyRound, AlertTriangle, RotateCcw, Shield, MessageSquareX, SlidersHorizontal, Loader2, UserCheck } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -15,6 +15,7 @@ const ACTIONS = {
   term_reset: { label: 'تصفير/إغلاق فصل', color: 'bg-red-500/20 text-red-400', icon: RotateCcw },
   password_reset: { label: 'إعادة تعيين كلمة مرور', color: 'bg-amber-500/20 text-amber-400', icon: KeyRound },
   user_delete: { label: 'حذف مستخدم', color: 'bg-red-500/20 text-red-400', icon: Trash2 },
+  account_activate: { label: 'تفعيل حساب', color: 'bg-emerald-500/20 text-emerald-400', icon: UserCheck },
   warning: { label: 'إنذار', color: 'bg-orange-500/20 text-orange-400', icon: AlertTriangle },
   chat_delete: { label: 'حذف محادثة/رسالة', color: 'bg-red-500/20 text-red-400', icon: MessageSquareX },
   ui_settings: { label: 'تعديل إعدادات العرض', color: 'bg-emerald-500/20 text-emerald-400', icon: SlidersHorizontal },

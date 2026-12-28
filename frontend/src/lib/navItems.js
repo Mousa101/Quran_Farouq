@@ -2,7 +2,7 @@ import {
   LayoutDashboard, Users, Trophy, Calendar, Bell, BookOpen, UserCheck, FileText, UsersRound, Star,
   GraduationCap, ClipboardList, UserCog, UserPlus, BookMarked, CalendarDays, TrendingUp, DollarSign,
   BookText, Award, Settings, BarChart3, AlertTriangle, Shield, Table2, Megaphone, MessageSquare,
-  BookUser, SlidersHorizontal, FolderOpen, ClipboardCheck, ShieldCheck, LayoutGrid, PhoneCall, Eye, FileBarChart,
+  BookUser, SlidersHorizontal, FolderOpen, ClipboardCheck, ShieldCheck, LayoutGrid, PhoneCall, Eye, FileBarChart, Target,
 } from 'lucide-react';
 
 // روابط القائمة الجانبية لكل دور. المدير يتحكم في إظهار روابط المشرف والطالب
@@ -71,6 +71,7 @@ export const NAV_ITEMS = {
   ],
   student: [
     { to: '/dashboard', icon: LayoutDashboard, label: 'الرئيسية' },
+    { to: '/my-plan', icon: Target, label: 'خطتي' },
     { to: '/my-progress', icon: Trophy, label: 'تقدّمي' },
     { to: '/my-points', icon: Star, label: 'نقاطي' },
     { to: '/student-tracking', icon: FileText, label: 'ورق المتابعة' },
@@ -83,11 +84,16 @@ export const NAV_ITEMS = {
   ],
 };
 
-// الروابط المخفية للدور الحالي (من إعدادات المدير + الإشعارات عند إيقافها)
+// أقسام مطفأة حتى يشغّلها المدير من «إعدادات العرض»: لا يراها المشرف ولا الطالب
+export const FEATURE_PATHS = { homework: ['/homework'], exams: ['/exams', '/online-exams'], fees: ['/fees'] };
+export const featureOn = (uiSettings, feature) => !!uiSettings?.features?.[feature];
+export const offPaths = (uiSettings) => Object.keys(FEATURE_PATHS).filter((f) => !featureOn(uiSettings, f)).flatMap((f) => FEATURE_PATHS[f]);
+
+// الروابط المخفية للدور الحالي (الأقسام المطفأة + إعدادات المدير + الإشعارات عند إيقافها)
 export const hiddenPathsFor = (role, uiSettings) => {
-  if (!uiSettings || role === 'admin') return [];
-  const hidden = [...(uiSettings.hidden_nav?.[role] || [])];
-  if (uiSettings.notifications?.[role]?.enabled === false) hidden.push('/notifications');
+  if (role === 'admin') return [];
+  const hidden = [...offPaths(uiSettings), ...(uiSettings?.hidden_nav?.[role] || [])];
+  if (uiSettings?.notifications?.[role]?.enabled === false) hidden.push('/notifications');
   return hidden.filter((p) => p !== '/dashboard');
 };
 

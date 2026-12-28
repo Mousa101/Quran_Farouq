@@ -25,10 +25,12 @@ import HifzProgressCard from '../components/HifzProgressCard';
 import StudentPlanButton from '../components/StudentPlanButton';
 import GroupAssistantControl from '../components/GroupAssistantControl';
 import { describeRecitation } from '../lib/recitation';
+import { useIsPhone } from '../hooks/useIsPhone';
+import StudentPagePhone from '../components/mobile/StudentPagePhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const StudentProfile = () => {
+const StudentProfileDesktop = () => {
   const { studentId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -547,25 +549,6 @@ const StudentProfile = () => {
         </Card>
       )}
 
-      {/* Badges */}
-      {points?.badge_details && points.badge_details.length > 0 && (
-        <Card className="glass-card border-white/10">
-          <CardHeader>
-            <CardTitle className="text-lg text-white">الشارات المكتسبة</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="flex flex-wrap gap-3">
-              {points.badge_details.map((badge) => (
-                <div key={badge.id} className="p-3 rounded-xl bg-slate-800/50 border border-white/10 text-center min-w-[100px]">
-                  <span className="text-3xl">{badge.icon}</span>
-                  <p className="text-white text-sm mt-2">{badge.name}</p>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
       {/* Detailed Records Tabs */}
       <Card className="glass-card border-white/10">
         <Tabs defaultValue="recitations" className="w-full">
@@ -728,5 +711,7 @@ const StudentProfile = () => {
     </div>
   );
 };
+
+const StudentProfile = () => (useIsPhone() ? <StudentPagePhone /> : <StudentProfileDesktop />);
 
 export default StudentProfile;

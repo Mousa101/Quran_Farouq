@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- اسم التطبيق (app_name) يأتي من mobile/app.config.json عبر app/build.gradle -->
+<resources>
+    <string name="package_name">com.farouqquran.app</string>
+    <string name="custom_url_scheme">com.farouqquran.app</string>
+</resources>

@@ -83,15 +83,16 @@ async def build_center_timeseries(db, term_id=None, group_id=None, attendance_po
         rec_query["student_id"] = {"$in": student_ids}
     recitations = await db.recitations.find(
         rec_query,
-        {"_id": 0, "record_date": 1, "new_pages": 1, "review_pages": 1, "points_earned": 1},
+        {"_id": 0, "record_date": 1, "created_at": 1, "new_pages": 1, "pages_count": 1, "recitation_type": 1, "review_pages": 1, "points_earned": 1},
     ).to_list(50000)
     for r in recitations:
-        ws = week_start_of(r.get("record_date"))
+        ws = week_start_of(r.get("record_date") or r.get("created_at"))
         if not ws:
             continue
         b = bucket(ws)
         b["recitations"] += 1
-        b["new_pages"] += r.get("new_pages", 0) or 0
+        # التسميعات القديمة تحمل pages_count فقط (القاعدة نفسها في _new_pages_of)
+        b["new_pages"] += r.get("new_pages") or (r.get("pages_count") if r.get("recitation_type") == "new_memorization" else 0) or 0
         b["review_pages"] += r.get("review_pages", 0) or 0
         b["points"] += r.get("points_earned", 0) or 0
 

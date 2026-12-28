@@ -7,10 +7,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Badge } from '../components/ui/badge';
 import { Users, Eye, UsersRound } from 'lucide-react';
 import { toast } from 'sonner';
+import MyGroupsPhone from '../components/mobile/MyGroupsPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const Groups = () => {
+const GroupsDesktop = () => {
   const { user } = useAuth();
   const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -113,5 +115,7 @@ const Groups = () => {
     </div>
   );
 };
+
+const Groups = () => (useIsPhone() ? <MyGroupsPhone /> : <GroupsDesktop />);
 
 export default Groups;

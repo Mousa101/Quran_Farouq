@@ -11,12 +11,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { toast } from 'sonner';
 import { Calendar, Plus, Edit, Trash2, Clock, Check, Power } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
+import { useIsPhone } from '../hooks/useIsPhone';
+import SchedulePhone from '../components/mobile/SchedulePhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 const DAYS = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
 
-const ScheduleManagement = () => {
+const ScheduleManagementDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [schedules, setSchedules] = useState([]);
@@ -671,6 +673,12 @@ const ScheduleManagement = () => {
       </div>
     </div>
   );
+};
+
+const ScheduleManagement = () => {
+  const { user } = useAuth();
+  const isPhone = useIsPhone();
+  return isPhone && user?.role === 'sheikh' ? <SchedulePhone /> : <ScheduleManagementDesktop />;
 };
 
 export default ScheduleManagement;

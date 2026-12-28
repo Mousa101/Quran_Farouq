@@ -6,8 +6,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Button } from '../components/ui/button';
 import { Switch } from '../components/ui/switch';
 import { toast } from 'sonner';
-import { SlidersHorizontal, BookUser, GraduationCap, Bell, PanelRight, Save, Loader2 } from 'lucide-react';
-import { NAV_ITEMS } from '../lib/navItems';
+import { SlidersHorizontal, BookUser, GraduationCap, Bell, PanelRight, Save, Loader2, ToggleRight } from 'lucide-react';
+import { configurableItems, FEATURES, NOTIFICATION_TYPES } from '../lib/displaySettings';
+import { useIsPhone } from '../hooks/useIsPhone';
+import DisplaySettingsPhone from '../components/mobile/DisplaySettingsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -16,17 +18,8 @@ const ROLES = [
   { key: 'student', label: 'الطلاب', icon: GraduationCap, color: 'text-emerald-400' },
 ];
 
-const NOTIFICATION_TYPES = [
-  { key: 'system', label: 'إشعارات النظام', hint: 'التسميع والحضور والنقاط والإنذارات والواجبات' },
-  { key: 'announcement', label: 'الإعلانات والرسائل الجماعية', hint: 'إعلانات الإدارة ورسائل المشرف لطلابه' },
-  { key: 'chat', label: 'تنبيهات المحادثة', hint: 'إشعار عند وصول رسالة جديدة في المحادثة' },
-];
-
-// الإشعارات تُدار من قسمها الخاص، والرئيسية لا تُخفى
-const configurableItems = (role) => NAV_ITEMS[role].filter((i) => i.to !== '/dashboard' && i.to !== '/notifications');
-
 // إعدادات العرض: المدير يتحكم في روابط القائمة الجانبية وفي الإشعارات لكل من المشرفين والطلاب
-const DisplaySettings = () => {
+const DisplaySettingsDesktop = () => {
   const { isDark } = useTheme();
   const { refreshUiSettings } = useAuth();
   const [settings, setSettings] = useState(null);
@@ -51,7 +44,7 @@ const DisplaySettings = () => {
   const setAllNav = (role, visible) => {
     setSettings((prev) => ({
       ...prev,
-      hidden_nav: { ...prev.hidden_nav, [role]: visible ? [] : configurableItems(role).map((i) => i.to) },
+      hidden_nav: { ...prev.hidden_nav, [role]: visible ? [] : configurableItems(role, prev).map((i) => i.to) },
     }));
   };
 
@@ -106,6 +99,27 @@ const DisplaySettings = () => {
         </Button>
       </div>
 
+      {/* أقسام مطفأة حتى يشغّلها المدير */}
+      <Card className={card}>
+        <CardHeader className="pb-3">
+          <CardTitle className={`text-lg flex items-center gap-2 ${text}`}><ToggleRight className="w-5 h-5 text-amber-400" />أقسام التطبيق</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid lg:grid-cols-2 gap-x-6 gap-y-1">
+            {FEATURES.map((f) => (
+              <label key={f.key} className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg cursor-pointer ${isDark ? 'hover:bg-white/5' : 'hover:bg-slate-50'}`}>
+                <span>
+                  <span className={`block text-sm ${text}`}>{f.label}</span>
+                  <span className={`block text-xs ${muted}`}>{f.hint}</span>
+                </span>
+                <Switch checked={settings.features[f.key]} onCheckedChange={(v) => setSettings((prev) => ({ ...prev, features: { ...prev.features, [f.key]: v } }))} data-testid={`feature-${f.key}`} />
+              </label>
+            ))}
+          </div>
+          <p className={`text-xs pt-2 ${muted}`}>القسم المطفأ يختفي عن المشرفين والطلاب، وتبقى صفحته وبياناته عندك.</p>
+        </CardContent>
+      </Card>
+
       <div className="grid lg:grid-cols-2 gap-6">
         {ROLES.map(({ key: role, label, icon: RoleIcon, color }) => {
           const notif = settings.notifications[role];
@@ -126,7 +140,7 @@ const DisplaySettings = () => {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-1">
-                  {configurableItems(role).map(({ to, icon: Icon, label: itemLabel }) => (
+                  {configurableItems(role, settings).map(({ to, icon: Icon, label: itemLabel }) => (
                     <label key={to} className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg cursor-pointer ${isDark ? 'hover:bg-white/5' : 'hover:bg-slate-50'}`}>
                       <span className={`flex items-center gap-2 text-sm ${isVisible(role, to) ? text : 'text-slate-500 line-through'}`}>
                         <Icon className="w-4 h-4 flex-shrink-0" />
@@ -178,5 +192,8 @@ const DisplaySettings = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const DisplaySettings = () => (useIsPhone() ? <DisplaySettingsPhone /> : <DisplaySettingsDesktop />);
 
 export default DisplaySettings;

@@ -18,10 +18,12 @@ import {
 import { toast } from 'sonner';
 import { avatarSrc, onAvatarError } from '../lib/avatar';
 import BulkNotifyDialog from '../components/BulkNotifyDialog';
+import StudentsPhone from '../components/mobile/StudentsPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const StudentManagement = () => {
+const StudentManagementDesktop = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [students, setStudents] = useState([]);
@@ -739,5 +741,7 @@ const StudentManagement = () => {
     </div>
   );
 };
+
+const StudentManagement = () => (useIsPhone() ? <StudentsPhone /> : <StudentManagementDesktop />);
 
 export default StudentManagement;

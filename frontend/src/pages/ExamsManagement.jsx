@@ -16,6 +16,8 @@ import {
   FileText, Plus, Trash2, CheckCircle, XCircle, AlertTriangle, 
   BookOpen, Award, Eye, Filter, FileQuestion, Play, BarChart
 } from 'lucide-react';
+import { useIsPhone } from '../hooks/useIsPhone';
+import ExamsPhone from '../components/mobile/ExamsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -35,7 +37,7 @@ const TAJWEED_TOPICS = [
   'مخارج الحروف'
 ];
 
-const ExamsManagement = () => {
+const ExamsManagementDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [exams, setExams] = useState([]);
@@ -395,6 +397,13 @@ const ExamsManagement = () => {
       </Tabs>
     </div>
   );
+};
+
+// الطالب في الجوال: اختباراته كلها في شاشة واحدة
+const ExamsManagement = () => {
+  const { user } = useAuth();
+  const isPhone = useIsPhone();
+  return isPhone && user?.role === 'student' ? <ExamsPhone /> : <ExamsManagementDesktop />;
 };
 
 export default ExamsManagement;

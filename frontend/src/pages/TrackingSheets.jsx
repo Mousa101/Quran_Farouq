@@ -18,10 +18,12 @@ import { formatDate as fmtDate } from '../lib/utils';
 import MosqueIcon from '../components/icons/MosqueIcon';
 import WeeklyTrackingGrid from '../components/WeeklyTrackingGrid';
 import { emptyDaily, normalizeDaily, dailyTotals } from '../lib/trackingWeek';
+import TrackingSheetsPhone from '../components/mobile/TrackingSheetsPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const TrackingSheets = () => {
+const TrackingSheetsDesktop = () => {
   const { isDark } = useTheme();
   const [sheets, setSheets] = useState([]);
   const [lastSheets, setLastSheets] = useState([]); // آخر ورقة لكل طالب
@@ -788,5 +790,7 @@ const TrackingSheets = () => {
     </div>
   );
 };
+
+const TrackingSheets = () => (useIsPhone() ? <TrackingSheetsPhone /> : <TrackingSheetsDesktop />);
 
 export default TrackingSheets;

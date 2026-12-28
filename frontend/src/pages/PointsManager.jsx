@@ -14,6 +14,8 @@ import {
   UserCheck, BookOpen, FileText, Award, ArrowRight, RotateCcw
 } from 'lucide-react';
 import StudentLink from '../components/StudentLink';
+import PointsPhone from '../components/mobile/PointsPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -35,7 +37,7 @@ const SOURCE_META = {
   freeze: { icon: Lock, color: 'text-amber-400' },
 };
 
-const PointsManager = () => {
+const PointsManagerDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const isAdmin = user?.role === 'admin';
@@ -586,5 +588,7 @@ const PointsManager = () => {
     </div>
   );
 };
+
+const PointsManager = () => (useIsPhone() ? <PointsPhone /> : <PointsManagerDesktop />);
 
 export default PointsManager;

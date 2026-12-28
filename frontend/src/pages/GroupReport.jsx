@@ -7,6 +7,8 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import StudentLink from '../components/StudentLink';
+import GroupReportPhone from '../components/mobile/GroupReportPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 import { formatDate as fmtDate } from '../lib/utils';
 import { FileBarChart, Loader2, Download, Moon, BookOpen, UserCheck, FileText } from 'lucide-react';
 
@@ -21,7 +23,7 @@ const PRESETS = {
 const pctCls = (p) => (p == null ? 'text-slate-400' : p >= 85 ? 'text-emerald-500' : p >= 65 ? 'text-amber-500' : 'text-red-500');
 
 // تقرير الشعبة: الصلاة والجلوس مع القرآن (من ورق المتابعة) والدوام (من الحضور) لكل طالب في فترة
-const GroupReport = () => {
+const GroupReportDesktop = () => {
   const { isDark } = useTheme();
   const [groups, setGroups] = useState([]);
   const [groupId, setGroupId] = useState('');
@@ -133,7 +135,7 @@ const GroupReport = () => {
                     <tr key={r.student_id} className={`border-b ${isDark ? 'border-white/5' : 'border-slate-100'}`}>
                       <td className={`p-2 ${muted}`}>{i + 1}</td>
                       <td className={`p-2 ${strong}`}><StudentLink studentId={r.student_id} name={r.name} /></td>
-                      <td className={`p-2 text-center ${r.sheets < data.weeks ? 'text-amber-500' : muted}`}>{r.sheets}/{data.weeks}</td>
+                      <td className={`p-2 text-center ${r.sheets < r.sheets_expected ? 'text-amber-500' : muted}`}>{r.sheets}/{r.sheets_expected}</td>
                       <td className="p-2 text-center">
                         <span className={`font-bold ${pctCls(r.prayers_pct)}`}>{r.prayers_pct ?? '—'}{r.prayers_pct != null && '%'}</span>
                         <span className={`block text-[11px] ${muted}`}>{r.prayers}/{r.prayers_max} صلاة</span>
@@ -157,5 +159,7 @@ const GroupReport = () => {
     </div>
   );
 };
+
+const GroupReport = () => (useIsPhone() ? <GroupReportPhone /> : <GroupReportDesktop />);
 
 export default GroupReport;

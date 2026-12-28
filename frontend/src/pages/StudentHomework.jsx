@@ -13,10 +13,12 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDate as fmtDate } from '../lib/utils';
+import { useIsPhone } from '../hooks/useIsPhone';
+import HomeworkPhone from '../components/mobile/HomeworkPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const StudentHomework = () => {
+const StudentHomeworkDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [homework, setHomework] = useState([]);
@@ -439,5 +441,8 @@ const StudentHomework = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const StudentHomework = () => (useIsPhone() ? <HomeworkPhone /> : <StudentHomeworkDesktop />);
 
 export default StudentHomework;

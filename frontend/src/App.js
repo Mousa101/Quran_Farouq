@@ -1,10 +1,20 @@
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { ShellProvider, useShell } from './context/ShellContext';
+import { useIsPhone } from './hooks/useIsPhone';
 import { Toaster } from './components/ui/sonner';
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 import ChatWidget from './components/ChatWidget';
+import MobileHeader from './components/mobile/MobileHeader';
+import MobileNav from './components/mobile/MobileNav';
+import AdminHome from './pages/mobile/AdminHome';
+import SheikhHome from './pages/mobile/SheikhHome';
+import StudentHome from './pages/mobile/StudentHome';
+import MorePage from './pages/mobile/MorePage';
+import ChatPage from './pages/mobile/ChatPage';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Activate from './pages/Activate';
@@ -56,6 +66,7 @@ import ExamsManagement from './pages/ExamsManagement';
 import OnlineExams from './pages/OnlineExams';
 import SheikhManagement from './pages/SheikhManagement';
 import StudentTracking from './pages/StudentTracking';
+import MyPlan from './pages/MyPlan';
 import MyProgress from './pages/MyProgress';
 import StudentHomework from './pages/StudentHomework';
 import StudentRecord from './pages/StudentRecord';
@@ -73,7 +84,12 @@ import AssistantRecording from './pages/AssistantRecording';
 import LessonObservations from './pages/LessonObservations';
 import InstallAppBanner from './components/InstallAppBanner';
 import GroupReport from './pages/GroupReport';
+import ConnectionLost from './components/ConnectionLost';
+import FeatureOffNote from './components/FeatureOffNote';
+import NativeFileSheet from './components/NativeFileSheet';
+import LessonBell from './components/LessonBell';
 import { hiddenPathsFor } from './lib/navItems';
+import { phoneTitle, secondTab } from './lib/phoneNav';
 import { ROLE_SLUGS, loginPathFor, registerPathFor, lastLoginPath } from './lib/authRoutes';
 import './App.css';
 
@@ -114,8 +130,18 @@ const ProtectedRoute = ({ children, allow }) => {
   return children;
 };
 
+const PHONE_HOME = { admin: AdminHome, sheikh: SheikhHome, student: StudentHome };
+
 const DashboardRouter = () => {
   const { user } = useAuth();
+  const isPhone = useIsPhone();
+  const { search } = useLocation();
+
+  // الجوال: شاشة رئيسية مختصرة، واللوحة الكاملة من «المزيد» (?full=1)
+  const full = new URLSearchParams(search).has('full');
+  if (isPhone && full && user?.role === 'student') return <Navigate to="/edit-profile" replace />; // للطالب صفحاته بدل اللوحة
+  const PhoneHome = isPhone && !full && PHONE_HOME[user?.role];
+  if (PhoneHome) return <PhoneHome />;
 
   switch (user?.role) {
     case 'admin':
@@ -129,18 +155,55 @@ const DashboardRouter = () => {
   }
 };
 
-const Layout = ({ children }) => {
+// إطار الجوال: شريط علوي بعنوان الصفحة، وشريط سفلي مع زر الإجراءات السريعة
+// مظهر الجوال (ألوان هادئة وقوائم مناسبة) لكل الصفحات، ومنها الدخول والتسجيل
+const PhoneLook = () => {
+  const isPhone = useIsPhone();
+  useEffect(() => { document.documentElement.classList.toggle('phone-shell', isPhone); }, [isPhone]);
+  return null;
+};
+
+const PhoneFrame = ({ children }) => {
+  const { user } = useAuth();
+  const { navItems } = useShell();
+  const { pathname, search } = useLocation();
+  const isHome = pathname === '/dashboard' && !search;
+  const title = pathname === '/dashboard' && search ? { text: 'اللوحة التفصيلية' } : phoneTitle(pathname, navItems);
+  const isTab = isHome || pathname === '/more' || pathname === '/chat' || pathname === secondTab(user?.role, navItems)?.to;
+
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+
   return (
-    <div className="min-h-screen bg-background pattern-overlay">
-      <Sidebar />
-      {/* Add top padding for mobile header and right margin for desktop sidebar */}
-      <main className="pt-16 md:pt-0 md:mr-64 min-h-screen p-4 md:p-8">
-        <TopBar />
+    <>
+      <MobileHeader title={title.text} isHome={isHome} isTab={isTab} />
+      <main className={`min-h-screen px-3 pt-[calc(4.25rem+env(safe-area-inset-top))] pb-[calc(8rem+env(safe-area-inset-bottom))] ${title.exact ? 'phone-titled' : ''}`}>
+        <FeatureOffNote />
         {children}
       </main>
-      <ChatWidget />
-      <InstallAppBanner />
-    </div>
+      <MobileNav />
+    </>
+  );
+};
+
+const Layout = ({ children }) => {
+  const isPhone = useIsPhone();
+  return (
+    <ShellProvider>
+      <div className={`min-h-screen bg-background ${isPhone ? '' : 'pattern-overlay'}`}>
+        {isPhone ? <PhoneFrame>{children}</PhoneFrame> : (
+          <>
+            <Sidebar />
+            <main className="mr-64 min-h-screen p-4 md:p-8">
+              <TopBar />
+              <FeatureOffNote />
+              {children}
+            </main>
+          </>
+        )}
+        {!isPhone && <ChatWidget />}
+        <InstallAppBanner />
+      </div>
+    </ShellProvider>
   );
 };
 
@@ -154,8 +217,11 @@ const HomeworkRoute = () => {
   return <HomeworkManagement />;
 };
 
+// الجوال: صفحة المحادثات نفسها فيها المتابعة والحذف
+const ChatMonitorRoute = () => (useIsPhone() ? <Navigate to="/chat" replace /> : <ChatMonitor />);
+
 function AppRoutes() {
-  const { user, loading } = useAuth();
+  const { user, loading, connectionLost, retryConnection } = useAuth();
 
   if (loading) {
     return (
@@ -163,6 +229,10 @@ function AppRoutes() {
         <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
       </div>
     );
+  }
+
+  if (connectionLost && !user) {
+    return <ConnectionLost onRetry={retryConnection} />;
   }
 
   return (
@@ -203,6 +273,28 @@ function AppRoutes() {
           <ProtectedRoute>
             <Layout>
               <DashboardRouter />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/more"
+        element={
+          <ProtectedRoute>
+            <Layout>
+              <MorePage />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/chat"
+        element={
+          <ProtectedRoute>
+            <Layout>
+              <ChatPage />
             </Layout>
           </ProtectedRoute>
         }
@@ -578,7 +670,7 @@ function AppRoutes() {
         element={
           <ProtectedRoute allow={['admin']}>
             <Layout>
-              <ChatMonitor />
+              <ChatMonitorRoute />
             </Layout>
           </ProtectedRoute>
         }
@@ -753,7 +845,7 @@ function AppRoutes() {
       <Route
         path="/initial-assessment"
         element={
-          <ProtectedRoute allow={['sheikh']}>
+          <ProtectedRoute allow={['sheikh', 'admin']}>
             <Layout>
               <InitialAssessment />
             </Layout>
@@ -806,6 +898,16 @@ function AppRoutes() {
       />
 
       {/* صفحات الطالب فقط */}
+      <Route
+        path="/my-plan"
+        element={
+          <ProtectedRoute allow={['student']}>
+            <Layout>
+              <MyPlan />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/my-progress"
         element={
@@ -884,7 +986,10 @@ function App() {
     <BrowserRouter>
       <ThemeProvider>
         <AuthProvider>
+          <PhoneLook />
           <AppRoutes />
+          <NativeFileSheet />
+          <LessonBell />
           <Toaster position="top-center" richColors />
         </AuthProvider>
       </ThemeProvider>

@@ -10,6 +10,8 @@ import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog';
 import { formatDate as fmtDate } from '../lib/utils';
+import { useIsPhone } from '../hooks/useIsPhone';
+import VisitsPhone from '../components/mobile/VisitsPhone';
 import {
   Eye, Plus, Loader2, Pencil, Trash2, Printer, CheckCircle2, CalendarClock, ClipboardCheck, Wand2, MessageSquare,
 } from 'lucide-react';
@@ -27,7 +29,7 @@ const EMPTY = {
 };
 
 // متابعة الدروس: بطاقة الزيارة الصفية التي يعبّئها المشرف التربوي، وتقريرها للمعلم.
-const LessonObservations = () => {
+const LessonObservationsDesktop = () => {
   const { isDark } = useTheme();
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -382,6 +384,13 @@ const LessonObservations = () => {
       </Dialog>
     </div>
   );
+};
+
+// تقارير المشرف لها شكل جوال؛ وبطاقة الزيارة التي يعبّئها المدير بشكلها الحالي
+const LessonObservations = () => {
+  const { user } = useAuth();
+  const isPhone = useIsPhone();
+  return isPhone && user?.role === 'sheikh' ? <VisitsPhone /> : <LessonObservationsDesktop />;
 };
 
 export default LessonObservations;

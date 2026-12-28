@@ -635,43 +635,6 @@ class QuranAppAPITester:
                                                         token=self.tokens['sheikh'], expected_status=403)
             self.log_test("Unauthorized admin bonus (sheikh)", success, f"Status: {status}")
 
-    def test_student_badges_api(self):
-        """Test getting student badges"""
-        print("\n🏅 Testing Student Badges API...")
-        
-        if 'student' not in self.users:
-            self.log_test("Student badges API", False, "Student not available")
-            return
-            
-        student_id = self.users['student']['id']
-        
-        # Test getting student badges
-        for role, token in self.tokens.items():
-            success, response, status = self.make_request('GET', f'badges/student/{student_id}', token=token)
-            
-            if success and 'current_week_badges' in response and 'total_badges_count' in response:
-                self.log_test(f"Get student badges - {role}", True)
-            else:
-                self.log_test(f"Get student badges - {role}", False, f"Status: {status}, Response: {response}")
-
-    def test_available_badges_api(self):
-        """Test getting available badges list"""
-        print("\n📋 Testing Available Badges API...")
-        
-        # Test getting available badges (should be public)
-        success, response, status = self.make_request('GET', 'badges/available')
-        
-        if success and isinstance(response, list):
-            self.log_test("Get available badges", True)
-            
-            # Check if response contains expected badge structure
-            if len(response) > 0 and 'name' in response[0] and 'icon' in response[0]:
-                self.log_test("Available badges structure", True)
-            else:
-                self.log_test("Available badges structure", False, "Missing expected fields")
-        else:
-            self.log_test("Get available badges", False, f"Status: {status}, Response: {response}")
-
     def test_points_system_1000_limit(self):
         """Test 1000 points limit enforcement"""
         print("\n💯 Testing Points System (1000 max limit)...")
@@ -1172,8 +1135,6 @@ class QuranAppAPITester:
         self.test_new_tracking_sheet_system()
         self.test_sheikh_interaction_badge()
         self.test_admin_bonus_points()
-        self.test_student_badges_api()
-        self.test_available_badges_api()
         self.test_points_system_1000_limit()
         self.test_student_profile_apis()
         self.test_tracking_sheets_get()

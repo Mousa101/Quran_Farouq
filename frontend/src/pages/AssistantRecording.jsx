@@ -9,6 +9,8 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog';
 import { UserCog, Loader2, BookOpen, Check, X } from 'lucide-react';
+import { useIsPhone } from '../hooks/useIsPhone';
+import AssistantPhone from '../components/mobile/AssistantPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const today = () => new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
@@ -18,7 +20,7 @@ const ATT = { present: 'حاضر', absent: 'غائب', excused: 'معذور' };
 
 // صفحة «مساعد المشرف»: طالب عيّنه المشرف/المدير يسجّل الحضور و/أو التسميع لطلاب مجموعته.
 // كل ما يسجّله يُنسب لمشرف المجموعة ويظهر عنده.
-const AssistantRecording = () => {
+const AssistantRecordingDesktop = () => {
   const { isDark } = useTheme();
   const [date, setDate] = useState(today());
   const [data, setData] = useState(null);
@@ -172,5 +174,8 @@ const AssistantRecording = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const AssistantRecording = () => (useIsPhone() ? <AssistantPhone /> : <AssistantRecordingDesktop />);
 
 export default AssistantRecording;

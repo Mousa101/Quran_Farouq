@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
@@ -21,6 +21,11 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import StudentLink from '../components/StudentLink';
+import RecitationsPhone from '../components/mobile/RecitationsPhone';
+import RecitationForm from '../components/mobile/RecitationForm';
+import { useIsPhone } from '../hooks/useIsPhone';
+import { dayFromParams } from '../lib/day';
+import { canOpenRoute } from '../lib/permissions';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -60,6 +65,9 @@ const JUZ_PAGE_RANGES = {
 
 const RecitationsNew = () => {
   const navigate = useNavigate();
+  const isPhone = useIsPhone();
+  const [searchParams] = useSearchParams(); // ?group= و?date= من شاشات الجوال
+  const [phoneGroup, setPhoneGroup] = useState(searchParams.get('group') || '');
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const [groups, setGroups] = useState([]);
@@ -67,7 +75,7 @@ const RecitationsNew = () => {
   const [students, setStudents] = useState([]);
   const [recitations, setRecitations] = useState({});
   const [attendanceMap, setAttendanceMap] = useState({}); // حالة حضور كل طالب في التاريخ المختار
-  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [selectedDate, setSelectedDate] = useState(() => dayFromParams(searchParams));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   
@@ -84,6 +92,9 @@ const RecitationsNew = () => {
 
   // التسميع الذكي: حالة حفظ الطالب المفتوح، وخطته، وحالة خطط الطلاب في القائمة
   const [hifz, setHifz] = useState(null);
+  const [hifzLoading, setHifzLoading] = useState(false);
+  const [passPoints, setPassPoints] = useState(20); // يعدّلها المدير من نظام النقاط
+  const openedFor = useRef(null); // اقتراح طالب أُغلق نموذجه لا يُكتب في نموذج طالب آخر
   const [planStudent, setPlanStudent] = useState(null);
   const [planStatuses, setPlanStatuses] = useState({});
 
@@ -106,6 +117,7 @@ const RecitationsNew = () => {
   useEffect(() => {
     fetchMyStudents();
     fetchTerms();
+    axios.get(`${API}/config/points`).then((r) => setPassPoints(r.data.recitation_pass_points)).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -164,7 +176,7 @@ const RecitationsNew = () => {
 
       if (isAdmin) {
         setGroups(myGroups);
-        if (myGroups.length > 0) setSelectedGroup(myGroups[0].id);
+        if (myGroups.length > 0) setSelectedGroup((myGroups.find((g) => g.id === phoneGroup) || myGroups[0]).id);
         return;
       }
       
@@ -290,14 +302,18 @@ const RecitationsNew = () => {
       notes: ''
     });
     setHifz(null);
+    setHifzLoading(true);
+    openedFor.current = student.id;
     setDialogOpen(true);
     await loadSuggestion(student);
+    if (openedFor.current === student.id) setHifzLoading(false);
   };
 
   // التسميع الذكي: تعبئة الجزء والصفحات والمراجعة حسب خطة الطالب وآخر تسميع له
   const loadSuggestion = async (student) => {
     try {
       const res = await axios.get(`${API}/students/${student.id}/hifz-status`);
+      if (openedFor.current !== student.id) return;
       const h = res.data;
       setHifz(h);
       const sg = h.suggestion;
@@ -512,6 +528,410 @@ const RecitationsNew = () => {
       <div className="flex items-center justify-center h-64">
         <div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
       </div>
+    );
+  }
+
+  const dialogs = (
+    <>
+      {/* Recitation Dialog */}
+      <Dialog open={dialogOpen && !isPhone} onOpenChange={setDialogOpen}>
+        <DialogContent className="bg-slate-900 border-slate-700 max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-white text-xl flex items-center gap-2">
+              <BookOpen className="w-6 h-6 text-emerald-400" />
+              تسجيل تسميع - {selectedStudent?.name}
+            </DialogTitle>
+          </DialogHeader>
+          
+          <div className="space-y-6 mt-4">
+            {/* التسميع الذكي: ملخص الحفظ واقتراح الخطة */}
+            {hifz && (
+              <div className="p-4 rounded-xl bg-gradient-to-l from-emerald-500/10 to-blue-500/10 border border-emerald-500/30 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className="text-white font-bold flex items-center gap-2"><Sparkles className="w-4 h-4 text-amber-300" />اقتراح حسب الخطة</p>
+                  <Button size="sm" variant="ghost" onClick={() => setPlanStudent(selectedStudent)} className="text-emerald-300 h-7">
+                    <ClipboardList className="w-4 h-4 ml-1" />{hifz.plan ? 'تعديل الخطة' : 'كتابة خطة'}
+                  </Button>
+                </div>
+                {hifz.suggestion ? (
+                  <p className="text-emerald-200 text-sm">
+                    {hifz.suggestion.reason} — المقترح: الجزء {hifz.suggestion.juz_number} من ص {hifz.suggestion.page_from} إلى ص {hifz.suggestion.page_to}
+                  </p>
+                ) : <p className="text-slate-300 text-sm">{hifz.include_new === false ? 'خطة مراجعة فقط — بلا حفظ جديد.' : 'لا يوجد جزء متبقٍّ حسب ترتيب الخطة.'}</p>}
+                {hifz.mufassal && (
+                  <p className="text-amber-200 text-sm">
+                    تحضير المفصّل ({hifz.mufassal.target} أجزاء): روجع {hifz.mufassal.reviewed.length} — التالي بالترتيب الجزء {hifz.mufassal.next_juz}
+                  </p>
+                )}
+                {hifz.review_suggestion && (
+                  <p className="text-blue-200 text-sm">
+                    مراجعة مقترحة: {[
+                      hifz.review_suggestion.review_juz?.length ? `الأجزاء ${hifz.review_suggestion.review_juz.join('، ')}` : '',
+                      hifz.review_suggestion.partial_review_pages ? `${hifz.review_suggestion.partial_review_pages} صفحات من جزء ${hifz.review_suggestion.partial_review_juz}` : '',
+                    ].filter(Boolean).join(' و')} ({hifz.review_suggestion.mufassal ? 'حسب ترتيب تحضير المفصّل' : 'الأقدم مراجعةً'})
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
+                  <span>المحفوظ: {hifz.totals.total_pages} صفحة ({hifz.totals.juz_count} جزء مكتمل)</span>
+                  {hifz.current && <span>الجزء {hifz.current.juz}: أُنجز {hifz.current.done} من {hifz.current.total} — متبقٍّ {hifz.current.remaining}</span>}
+                  {!hifz.plan && <span className="text-amber-300">لا خطة بعد — المقدار حسب آخر تسميع</span>}
+                  {hifz.plan && <span>الخطة: {hifz.plan.pages_per_session} ص/تسميع — {hifz.direction === 'custom' ? `أجزاء مختارة: ${(hifz.plan.juz_order || []).join(' ← ')}` : (hifz.direction === 'desc' ? 'تنازلي' : 'تصاعدي')}</span>}
+                  {hifz.plan_status && (
+                    <span className={hifz.plan_status.status === 'behind' ? 'text-red-300' : 'text-emerald-300'}>
+                      {hifz.plan_status.label}: {hifz.plan_status.done} من {hifz.plan_status.expected} صفحة متوقعة
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-400" data-testid="rec-independent-hint">أشّر على ما سمّعه الطالب فقط: حفظ جديد وحده، أو مراجعة وحدها، أو الاثنين.</p>
+            {/* حفظ جديد */}
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <Checkbox
+                  id="has_new"
+                  checked={formData.has_new_memorization}
+                  onCheckedChange={(checked) => setFormData({...formData, has_new_memorization: checked})}
+                  className="border-emerald-500 data-[state=checked]:bg-emerald-500"
+                />
+                <Label htmlFor="has_new" className="text-white font-bold flex items-center gap-2 cursor-pointer">
+                  <FileText className="w-5 h-5 text-emerald-400" />
+                  حفظ جديد
+                </Label>
+              </div>
+              
+              {formData.has_new_memorization && (
+                <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-4 mr-8">
+                  <div className="space-y-2">
+                    <Label className="text-slate-300">الجزء</Label>
+                    <Select 
+                      value={String(formData.juz_number)} 
+                      onValueChange={(v) => handleJuzChange(parseInt(v))}
+                    >
+                      <SelectTrigger className="bg-slate-800 border-slate-700 text-white">
+                        <SelectValue placeholder="اختر الجزء" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-slate-800 border-slate-700 max-h-60">
+                        {Array.from({ length: 30 }, (_, i) => (
+                          <SelectItem key={i + 1} value={String(i + 1)} className="text-white">
+                            {weakJuz.includes(i + 1) ? '⚠️ ' : ''}الجزء {i + 1} (ص {JUZ_PAGE_RANGES[i + 1].start} - {JUZ_PAGE_RANGES[i + 1].end})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {weakJuz.includes(formData.juz_number) && (
+                    <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 flex items-center gap-2">
+                      <Info className="w-4 h-4 text-red-400 flex-shrink-0" />
+                      <p className="text-red-300 text-sm">
+                        ⚠️ هذا الجزء من الأجزاء الضعيفة للطالب — يحتاج إلى تركيز ومراجعة
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2">
+                    <Info className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                    <p className="text-emerald-300 text-sm">
+                      {juzRange.name}: من صفحة {juzRange.start} إلى صفحة {juzRange.end}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label className="text-slate-300">من صفحة</Label>
+                      <Input
+                        type="number"
+                        min={juzRange.start}
+                        max={juzRange.end}
+                        placeholder={`${juzRange.start}`}
+                        value={formData.page_from}
+                        onChange={(e) => setFormData({ ...formData, page_from: e.target.value })}
+                        className="bg-slate-800 border-slate-700 text-white"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label className="text-slate-300">إلى صفحة</Label>
+                      <Input
+                        type="number"
+                        min={juzRange.start}
+                        max={juzRange.end}
+                        placeholder={`${juzRange.end}`}
+                        value={formData.page_to}
+                        onChange={(e) => setFormData({ ...formData, page_to: e.target.value })}
+                        className="bg-slate-800 border-slate-700 text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {recitationWarnings().map((w) => (
+                    <div key={w} className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                      <p className="text-amber-200 text-sm">{w}</p>
+                    </div>
+                  ))}
+
+                  {willCompleteJuz() && (
+                    <div className="p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center gap-2">
+                      <PartyPopper className="w-4 h-4 text-emerald-300 flex-shrink-0" />
+                      <p className="text-emerald-200 text-sm">بهذا التسميع يُتمّ الطالب الجزء {formData.juz_number} — سيُسجَّل محفوظًا وينتقل الاقتراح القادم إلى الجزء التالي.</p>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <Label className="text-slate-300">عدد الأخطاء</Label>
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="اكتب عدد الأخطاء"
+                      value={formData.error_count === 0 ? '' : formData.error_count}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/[^0-9]/g, '');
+                        setFormData({ ...formData, error_count: digits === '' ? 0 : parseInt(digits, 10) });
+                      }}
+                      className="bg-slate-800 border-slate-700 text-white"
+                    />
+                  </div>
+                  
+                  <div className="flex items-center gap-3 p-3 rounded-lg bg-slate-800/50">
+                    <Checkbox
+                      id="passed_min"
+                      checked={formData.passed_minimum}
+                      onCheckedChange={(checked) => setFormData({ ...formData, passed_minimum: checked })}
+                      className="border-emerald-500 data-[state=checked]:bg-emerald-500"
+                    />
+                    <Label htmlFor="passed_min" className="text-white cursor-pointer flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4 text-emerald-400" />
+                      اجتاز الحد الأدنى ({passPoints} نقطة)
+                    </Label>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* مراجعة */}
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <Checkbox
+                  id="has_review"
+                  checked={formData.has_review}
+                  onCheckedChange={(checked) => setFormData({...formData, has_review: checked})}
+                  className="border-blue-500 data-[state=checked]:bg-blue-500"
+                />
+                <Label htmlFor="has_review" className="text-white font-bold flex items-center gap-2 cursor-pointer">
+                  <RotateCcw className="w-5 h-5 text-blue-400" />
+                  مراجعة
+                </Label>
+              </div>
+              
+              {formData.has_review && (
+                <div className="p-4 rounded-xl bg-blue-500/5 border border-blue-500/20 space-y-4 mr-8">
+                  <div className="space-y-2">
+                    <Label className="text-slate-300">الأجزاء المراجعة كاملة</Label>
+                    <div className="grid grid-cols-6 gap-2 max-h-40 overflow-y-auto p-2 bg-slate-800/50 rounded-lg">
+                      {Array.from({ length: 30 }, (_, i) => i + 1).map((juz) => {
+                        const isWeak = weakJuz.includes(juz);
+                        const isStrong = strongJuz.includes(juz);
+                        const selected = formData.review_juz?.includes(juz);
+                        return (
+                          <div
+                            key={juz}
+                            onClick={() => handleJuzToggle(juz)}
+                            title={isWeak ? 'جزء ضعيف — يحتاج تركيز' : (isStrong ? 'جزء قوي' : '')}
+                            className={`relative p-2 text-center rounded-lg cursor-pointer transition-all text-sm ${
+                              selected
+                                ? 'bg-blue-500 text-white'
+                                : isWeak
+                                  ? 'bg-slate-700 text-slate-200 ring-2 ring-red-500'
+                                  : isStrong
+                                    ? 'bg-slate-700 text-slate-200 ring-1 ring-emerald-500/60'
+                                    : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                            }`}
+                          >
+                            {juz}
+                            {isWeak && <span className="absolute -top-1 -left-1 text-xs">⚠️</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {formData.review_juz?.length > 0 && (
+                      <p className="text-blue-400 text-sm">
+                        الأجزاء المختارة: {formData.review_juz.sort((a,b) => a-b).join(', ')}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="p-3 rounded-lg bg-slate-800/30 border border-slate-700 space-y-3">
+                    <Label className="text-slate-300 block">مراجعة جزئية (صفحات من جزء)</Label>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label className="text-slate-400 text-sm">عدد الصفحات</Label>
+                        <Input
+                          type="number"
+                          min="0"
+                          max="20"
+                          value={formData.partial_review_pages || 0}
+                          onChange={(e) => setFormData({ ...formData, partial_review_pages: parseInt(e.target.value) || 0 })}
+                          className="bg-slate-800 border-slate-700 text-white"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label className="text-slate-400 text-sm">من جزء</Label>
+                        <Select 
+                          value={formData.partial_review_juz ? String(formData.partial_review_juz) : ""} 
+                          onValueChange={(v) => setFormData({ ...formData, partial_review_juz: v ? parseInt(v) : null })}
+                        >
+                          <SelectTrigger className="bg-slate-800 border-slate-700 text-white">
+                            <SelectValue placeholder="اختر الجزء" />
+                          </SelectTrigger>
+                          <SelectContent className="bg-slate-800 border-slate-700 max-h-60">
+                            {Array.from({ length: 30 }, (_, i) => (
+                              <SelectItem key={i + 1} value={String(i + 1)} className="text-white">
+                                الجزء {i + 1}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 p-3 rounded-lg bg-slate-800/50">
+                    <Checkbox
+                      id="passed_review"
+                      checked={formData.passed_review_minimum}
+                      onCheckedChange={(checked) => setFormData({ ...formData, passed_review_minimum: checked })}
+                      className="border-blue-500 data-[state=checked]:bg-blue-500"
+                    />
+                    <Label htmlFor="passed_review" className="text-white cursor-pointer flex items-center gap-2">
+                      <CheckCircle className="w-4 h-4 text-blue-400" />
+                      اجتاز الحد الأدنى للمراجعة
+                    </Label>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* ملاحظات */}
+            <div className="space-y-2">
+              <Label className="text-slate-300">ملاحظات (اختياري)</Label>
+              <Textarea
+                value={formData.notes}
+                onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                className="bg-slate-800 border-slate-700 text-white"
+                placeholder="أي ملاحظات إضافية..."
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="mt-6">
+            <Button variant="ghost" onClick={() => setDialogOpen(false)} className="text-slate-400">
+              إلغاء
+            </Button>
+            <Button 
+              onClick={handleSubmitRecitation}
+              className="bg-emerald-500 hover:bg-emerald-600"
+              disabled={saving || (!formData.has_new_memorization && !formData.has_review)}
+            >
+              {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : 'حفظ التسميع'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <MemorizationPlanDialog
+        student={planStudent}
+        open={!!planStudent}
+        onOpenChange={(o) => { if (!o) setPlanStudent(null); }}
+        onSaved={() => {
+          fetchPlanStatuses();
+          if (dialogOpen && selectedStudent) loadSuggestion(selectedStudent);
+        }}
+      />
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
+        <DialogContent className="bg-slate-900 border-slate-700">
+          <DialogHeader>
+            <DialogTitle className="text-white flex items-center gap-2">
+              <Trash2 className="w-5 h-5 text-red-400" />
+              تأكيد الحذف
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-4">
+            <p className="text-slate-300">
+              هل أنت متأكد من حذف تسميع الطالب <strong className="text-white">{recitationToDelete?.student_name}</strong>؟
+            </p>
+            {recitationToDelete?.points_earned > 0 && (
+              <p className="text-amber-400 text-sm mt-2">
+                سيتم خصم {recitationToDelete.points_earned} نقطة من الطالب
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDeleteConfirmOpen(false)} className="text-slate-400">
+              إلغاء
+            </Button>
+            <Button 
+              onClick={handleDeleteRecitation}
+              className="bg-red-500 hover:bg-red-600"
+              disabled={saving}
+            >
+              {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : 'حذف'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+
+  if (isPhone) {
+    // المشرف: طلابه من كل مجموعاته محمّلون أصلًا، فنعرض مجموعة واحدة في كل مرة
+    const phoneGroups = isAdmin ? groups
+      : [...new Map(students.map((s) => [s.group_id, { id: s.group_id, name: s.group_name }])).values()];
+    const groupId = isAdmin ? selectedGroup : (phoneGroups.some((g) => g.id === phoneGroup) ? phoneGroup : phoneGroups[0]?.id || '');
+    return (
+      <>
+        <RecitationsPhone
+          dayBar={{
+            date: selectedDate, onDate: setSelectedDate, groups: phoneGroups, groupId, onGroup: isAdmin ? setSelectedGroup : setPhoneGroup,
+            terms, termId: selectedTermId, onTerm: handleTermChange,
+          }}
+          students={isAdmin ? students : students.filter((s) => s.group_id === groupId)}
+          statusOf={getStudentStatus}
+          isAbsent={isAbsent}
+          recitations={recitations}
+          planStatuses={planStatuses}
+          saving={saving}
+          readOnly={!!isViewingOldTerm}
+          canAssess={canOpenRoute(user, '/initial-assessment')}
+          onRecite={openRecitationDialog}
+          onNotRecited={handleDidNotRecite}
+          onPlan={setPlanStudent}
+          onDelete={openDeleteConfirm}
+        />
+        <RecitationForm
+          open={dialogOpen}
+          onClose={() => setDialogOpen(false)}
+          student={selectedStudent}
+          dayLabel={format(selectedDate, 'EEEE d/M', { locale: ar })}
+          loading={hifzLoading}
+          hifz={hifz}
+          form={formData}
+          setForm={setFormData}
+          juzRange={juzRange}
+          warnings={recitationWarnings()}
+          completesJuz={willCompleteJuz()}
+          saving={saving}
+          passPoints={passPoints}
+          onJuz={handleJuzChange}
+          onReviewJuz={handleJuzToggle}
+          onSave={handleSubmitRecitation}
+          onPlan={() => setPlanStudent(selectedStudent)}
+        />
+        {dialogs}
+      </>
     );
   }
 
@@ -764,356 +1184,7 @@ const RecitationsNew = () => {
         </Card>
       </div>
 
-      {/* Recitation Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="bg-slate-900 border-slate-700 max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="text-white text-xl flex items-center gap-2">
-              <BookOpen className="w-6 h-6 text-emerald-400" />
-              تسجيل تسميع - {selectedStudent?.name}
-            </DialogTitle>
-          </DialogHeader>
-          
-          <div className="space-y-6 mt-4">
-            {/* التسميع الذكي: ملخص الحفظ واقتراح الخطة */}
-            {hifz && (
-              <div className="p-4 rounded-xl bg-gradient-to-l from-emerald-500/10 to-blue-500/10 border border-emerald-500/30 space-y-2">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <p className="text-white font-bold flex items-center gap-2"><Sparkles className="w-4 h-4 text-amber-300" />اقتراح حسب الخطة</p>
-                  <Button size="sm" variant="ghost" onClick={() => setPlanStudent(selectedStudent)} className="text-emerald-300 h-7">
-                    <ClipboardList className="w-4 h-4 ml-1" />{hifz.plan ? 'تعديل الخطة' : 'كتابة خطة'}
-                  </Button>
-                </div>
-                {hifz.suggestion ? (
-                  <p className="text-emerald-200 text-sm">
-                    {hifz.suggestion.reason} — المقترح: الجزء {hifz.suggestion.juz_number} من ص {hifz.suggestion.page_from} إلى ص {hifz.suggestion.page_to}
-                  </p>
-                ) : <p className="text-slate-300 text-sm">{hifz.include_new === false ? 'خطة مراجعة فقط — بلا حفظ جديد.' : 'لا يوجد جزء متبقٍّ حسب ترتيب الخطة.'}</p>}
-                {hifz.mufassal && (
-                  <p className="text-amber-200 text-sm">
-                    تحضير المفصّل ({hifz.mufassal.target} أجزاء): روجع {hifz.mufassal.reviewed.length} — التالي بالترتيب الجزء {hifz.mufassal.next_juz}
-                  </p>
-                )}
-                {hifz.review_suggestion && (
-                  <p className="text-blue-200 text-sm">
-                    مراجعة مقترحة: {[
-                      hifz.review_suggestion.review_juz?.length ? `الأجزاء ${hifz.review_suggestion.review_juz.join('، ')}` : '',
-                      hifz.review_suggestion.partial_review_pages ? `${hifz.review_suggestion.partial_review_pages} صفحات من جزء ${hifz.review_suggestion.partial_review_juz}` : '',
-                    ].filter(Boolean).join(' و')} ({hifz.review_suggestion.mufassal ? 'حسب ترتيب تحضير المفصّل' : 'الأقدم مراجعةً'})
-                  </p>
-                )}
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
-                  <span>المحفوظ: {hifz.totals.total_pages} صفحة ({hifz.totals.juz_count} جزء مكتمل)</span>
-                  {hifz.current && <span>الجزء {hifz.current.juz}: أُنجز {hifz.current.done} من {hifz.current.total} — متبقٍّ {hifz.current.remaining}</span>}
-                  {!hifz.plan && <span className="text-amber-300">لا خطة بعد — المقدار حسب آخر تسميع</span>}
-                  {hifz.plan && <span>الخطة: {hifz.plan.pages_per_session} ص/تسميع — {hifz.direction === 'custom' ? `أجزاء مختارة: ${(hifz.plan.juz_order || []).join(' ← ')}` : (hifz.direction === 'desc' ? 'تنازلي' : 'تصاعدي')}</span>}
-                  {hifz.plan_status && (
-                    <span className={hifz.plan_status.status === 'behind' ? 'text-red-300' : 'text-emerald-300'}>
-                      {hifz.plan_status.label}: {hifz.plan_status.done} من {hifz.plan_status.expected} صفحة متوقعة
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <p className="text-xs text-slate-400" data-testid="rec-independent-hint">أشّر على ما سمّعه الطالب فقط: حفظ جديد وحده، أو مراجعة وحدها، أو الاثنين.</p>
-            {/* حفظ جديد */}
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <Checkbox
-                  id="has_new"
-                  checked={formData.has_new_memorization}
-                  onCheckedChange={(checked) => setFormData({...formData, has_new_memorization: checked})}
-                  className="border-emerald-500 data-[state=checked]:bg-emerald-500"
-                />
-                <Label htmlFor="has_new" className="text-white font-bold flex items-center gap-2 cursor-pointer">
-                  <FileText className="w-5 h-5 text-emerald-400" />
-                  حفظ جديد
-                </Label>
-              </div>
-              
-              {formData.has_new_memorization && (
-                <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-4 mr-8">
-                  <div className="space-y-2">
-                    <Label className="text-slate-300">الجزء</Label>
-                    <Select 
-                      value={String(formData.juz_number)} 
-                      onValueChange={(v) => handleJuzChange(parseInt(v))}
-                    >
-                      <SelectTrigger className="bg-slate-800 border-slate-700 text-white">
-                        <SelectValue placeholder="اختر الجزء" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-slate-800 border-slate-700 max-h-60">
-                        {Array.from({ length: 30 }, (_, i) => (
-                          <SelectItem key={i + 1} value={String(i + 1)} className="text-white">
-                            {weakJuz.includes(i + 1) ? '⚠️ ' : ''}الجزء {i + 1} (ص {JUZ_PAGE_RANGES[i + 1].start} - {JUZ_PAGE_RANGES[i + 1].end})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {weakJuz.includes(formData.juz_number) && (
-                    <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 flex items-center gap-2">
-                      <Info className="w-4 h-4 text-red-400 flex-shrink-0" />
-                      <p className="text-red-300 text-sm">
-                        ⚠️ هذا الجزء من الأجزاء الضعيفة للطالب — يحتاج إلى تركيز ومراجعة
-                      </p>
-                    </div>
-                  )}
-
-                  <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2">
-                    <Info className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                    <p className="text-emerald-300 text-sm">
-                      {juzRange.name}: من صفحة {juzRange.start} إلى صفحة {juzRange.end}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label className="text-slate-300">من صفحة</Label>
-                      <Input
-                        type="number"
-                        min={juzRange.start}
-                        max={juzRange.end}
-                        placeholder={`${juzRange.start}`}
-                        value={formData.page_from}
-                        onChange={(e) => setFormData({ ...formData, page_from: e.target.value })}
-                        className="bg-slate-800 border-slate-700 text-white"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label className="text-slate-300">إلى صفحة</Label>
-                      <Input
-                        type="number"
-                        min={juzRange.start}
-                        max={juzRange.end}
-                        placeholder={`${juzRange.end}`}
-                        value={formData.page_to}
-                        onChange={(e) => setFormData({ ...formData, page_to: e.target.value })}
-                        className="bg-slate-800 border-slate-700 text-white"
-                      />
-                    </div>
-                  </div>
-
-                  {recitationWarnings().map((w) => (
-                    <div key={w} className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
-                      <p className="text-amber-200 text-sm">{w}</p>
-                    </div>
-                  ))}
-
-                  {willCompleteJuz() && (
-                    <div className="p-3 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center gap-2">
-                      <PartyPopper className="w-4 h-4 text-emerald-300 flex-shrink-0" />
-                      <p className="text-emerald-200 text-sm">بهذا التسميع يُتمّ الطالب الجزء {formData.juz_number} — سيُسجَّل محفوظًا وينتقل الاقتراح القادم إلى الجزء التالي.</p>
-                    </div>
-                  )}
-
-                  <div className="space-y-2">
-                    <Label className="text-slate-300">عدد الأخطاء</Label>
-                    <Input
-                      type="text"
-                      inputMode="numeric"
-                      placeholder="اكتب عدد الأخطاء"
-                      value={formData.error_count === 0 ? '' : formData.error_count}
-                      onChange={(e) => {
-                        const digits = e.target.value.replace(/[^0-9]/g, '');
-                        setFormData({ ...formData, error_count: digits === '' ? 0 : parseInt(digits, 10) });
-                      }}
-                      className="bg-slate-800 border-slate-700 text-white"
-                    />
-                  </div>
-                  
-                  <div className="flex items-center gap-3 p-3 rounded-lg bg-slate-800/50">
-                    <Checkbox
-                      id="passed_min"
-                      checked={formData.passed_minimum}
-                      onCheckedChange={(checked) => setFormData({ ...formData, passed_minimum: checked })}
-                      className="border-emerald-500 data-[state=checked]:bg-emerald-500"
-                    />
-                    <Label htmlFor="passed_min" className="text-white cursor-pointer flex items-center gap-2">
-                      <CheckCircle className="w-4 h-4 text-emerald-400" />
-                      اجتاز الحد الأدنى (20 نقطة)
-                    </Label>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* مراجعة */}
-            <div className="space-y-4">
-              <div className="flex items-center gap-3">
-                <Checkbox
-                  id="has_review"
-                  checked={formData.has_review}
-                  onCheckedChange={(checked) => setFormData({...formData, has_review: checked})}
-                  className="border-blue-500 data-[state=checked]:bg-blue-500"
-                />
-                <Label htmlFor="has_review" className="text-white font-bold flex items-center gap-2 cursor-pointer">
-                  <RotateCcw className="w-5 h-5 text-blue-400" />
-                  مراجعة
-                </Label>
-              </div>
-              
-              {formData.has_review && (
-                <div className="p-4 rounded-xl bg-blue-500/5 border border-blue-500/20 space-y-4 mr-8">
-                  <div className="space-y-2">
-                    <Label className="text-slate-300">الأجزاء المراجعة كاملة</Label>
-                    <div className="grid grid-cols-6 gap-2 max-h-40 overflow-y-auto p-2 bg-slate-800/50 rounded-lg">
-                      {Array.from({ length: 30 }, (_, i) => i + 1).map((juz) => {
-                        const isWeak = weakJuz.includes(juz);
-                        const isStrong = strongJuz.includes(juz);
-                        const selected = formData.review_juz?.includes(juz);
-                        return (
-                          <div
-                            key={juz}
-                            onClick={() => handleJuzToggle(juz)}
-                            title={isWeak ? 'جزء ضعيف — يحتاج تركيز' : (isStrong ? 'جزء قوي' : '')}
-                            className={`relative p-2 text-center rounded-lg cursor-pointer transition-all text-sm ${
-                              selected
-                                ? 'bg-blue-500 text-white'
-                                : isWeak
-                                  ? 'bg-slate-700 text-slate-200 ring-2 ring-red-500'
-                                  : isStrong
-                                    ? 'bg-slate-700 text-slate-200 ring-1 ring-emerald-500/60'
-                                    : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-                            }`}
-                          >
-                            {juz}
-                            {isWeak && <span className="absolute -top-1 -left-1 text-xs">⚠️</span>}
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {formData.review_juz?.length > 0 && (
-                      <p className="text-blue-400 text-sm">
-                        الأجزاء المختارة: {formData.review_juz.sort((a,b) => a-b).join(', ')}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="p-3 rounded-lg bg-slate-800/30 border border-slate-700 space-y-3">
-                    <Label className="text-slate-300 block">مراجعة جزئية (صفحات من جزء)</Label>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label className="text-slate-400 text-sm">عدد الصفحات</Label>
-                        <Input
-                          type="number"
-                          min="0"
-                          max="20"
-                          value={formData.partial_review_pages || 0}
-                          onChange={(e) => setFormData({ ...formData, partial_review_pages: parseInt(e.target.value) || 0 })}
-                          className="bg-slate-800 border-slate-700 text-white"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="text-slate-400 text-sm">من جزء</Label>
-                        <Select 
-                          value={formData.partial_review_juz ? String(formData.partial_review_juz) : ""} 
-                          onValueChange={(v) => setFormData({ ...formData, partial_review_juz: v ? parseInt(v) : null })}
-                        >
-                          <SelectTrigger className="bg-slate-800 border-slate-700 text-white">
-                            <SelectValue placeholder="اختر الجزء" />
-                          </SelectTrigger>
-                          <SelectContent className="bg-slate-800 border-slate-700 max-h-60">
-                            {Array.from({ length: 30 }, (_, i) => (
-                              <SelectItem key={i + 1} value={String(i + 1)} className="text-white">
-                                الجزء {i + 1}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3 p-3 rounded-lg bg-slate-800/50">
-                    <Checkbox
-                      id="passed_review"
-                      checked={formData.passed_review_minimum}
-                      onCheckedChange={(checked) => setFormData({ ...formData, passed_review_minimum: checked })}
-                      className="border-blue-500 data-[state=checked]:bg-blue-500"
-                    />
-                    <Label htmlFor="passed_review" className="text-white cursor-pointer flex items-center gap-2">
-                      <CheckCircle className="w-4 h-4 text-blue-400" />
-                      اجتاز الحد الأدنى للمراجعة
-                    </Label>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* ملاحظات */}
-            <div className="space-y-2">
-              <Label className="text-slate-300">ملاحظات (اختياري)</Label>
-              <Textarea
-                value={formData.notes}
-                onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                className="bg-slate-800 border-slate-700 text-white"
-                placeholder="أي ملاحظات إضافية..."
-              />
-            </div>
-          </div>
-
-          <DialogFooter className="mt-6">
-            <Button variant="ghost" onClick={() => setDialogOpen(false)} className="text-slate-400">
-              إلغاء
-            </Button>
-            <Button 
-              onClick={handleSubmitRecitation}
-              className="bg-emerald-500 hover:bg-emerald-600"
-              disabled={saving || (!formData.has_new_memorization && !formData.has_review)}
-            >
-              {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : 'حفظ التسميع'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <MemorizationPlanDialog
-        student={planStudent}
-        open={!!planStudent}
-        onOpenChange={(o) => { if (!o) setPlanStudent(null); }}
-        onSaved={() => {
-          fetchPlanStatuses();
-          if (dialogOpen && selectedStudent) loadSuggestion(selectedStudent);
-        }}
-      />
-
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
-        <DialogContent className="bg-slate-900 border-slate-700">
-          <DialogHeader>
-            <DialogTitle className="text-white flex items-center gap-2">
-              <Trash2 className="w-5 h-5 text-red-400" />
-              تأكيد الحذف
-            </DialogTitle>
-          </DialogHeader>
-          <div className="py-4">
-            <p className="text-slate-300">
-              هل أنت متأكد من حذف تسميع الطالب <strong className="text-white">{recitationToDelete?.student_name}</strong>؟
-            </p>
-            {recitationToDelete?.points_earned > 0 && (
-              <p className="text-amber-400 text-sm mt-2">
-                سيتم خصم {recitationToDelete.points_earned} نقطة من الطالب
-              </p>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setDeleteConfirmOpen(false)} className="text-slate-400">
-              إلغاء
-            </Button>
-            <Button 
-              onClick={handleDeleteRecitation}
-              className="bg-red-500 hover:bg-red-600"
-              disabled={saving}
-            >
-              {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : 'حذف'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {dialogs}
     </div>
   );
 };

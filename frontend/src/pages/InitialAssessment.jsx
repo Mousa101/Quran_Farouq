@@ -11,6 +11,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { BookOpen, User, CheckCircle, Loader2, AlertCircle, Star, RefreshCw, History, Trophy } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDate as fmtDate } from '../lib/utils';
+import AssessmentPhone from '../components/mobile/AssessmentPhone';
+import AssessmentForm from '../components/mobile/AssessmentForm';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -57,6 +60,7 @@ const JuzGrid = ({ selected, onToggle, activeClass = 'bg-emerald-500 text-white'
 );
 
 const InitialAssessment = () => {
+  const isPhone = useIsPhone();
   const [searchParams, setSearchParams] = useSearchParams();
   const [pendingStudents, setPendingStudents] = useState([]);
   const [assessedStudents, setAssessedStudents] = useState([]);
@@ -257,103 +261,10 @@ const InitialAssessment = () => {
     );
   }
 
-  return (
-    <div className="space-y-8 animate-fadeIn" data-testid="initial-assessment-page">
-      <div>
-        <h1 className="text-2xl font-bold text-white">تقييم الطلاب</h1>
-        <p className="text-slate-400">تسجيل الحفظ السابق ومستوى التجويد وتصنيف الأجزاء، مع إمكانية إعادة التقييم</p>
-      </div>
-
-      {/* Pending Students */}
-      <Card className="glass-card border-white/10">
-        <CardHeader>
-          <CardTitle className="text-xl font-bold text-white flex items-center gap-3">
-            <AlertCircle className="w-6 h-6 text-amber-400" />
-            طلاب بحاجة للتقييم ({pendingStudents.length})
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {pendingStudents.length === 0 ? (
-            <div className="text-center py-12 text-slate-400">
-              <CheckCircle className="w-16 h-16 mx-auto mb-4 text-emerald-500 opacity-50" />
-              <p>جميع الطلاب تم تقييمهم</p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {pendingStudents.map((student) => (
-                <div key={student.id} className="p-4 rounded-xl bg-slate-800/50 border border-amber-500/30 hover:border-emerald-500/30 transition-all">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-full bg-amber-500/20 flex items-center justify-center">
-                        <User className="w-6 h-6 text-amber-400" />
-                      </div>
-                      <div>
-                        <h3 className="text-lg font-bold text-white">{student.name}</h3>
-                        <p className="text-slate-400 text-sm">{student.email}</p>
-                        {student.group_name && <p className="text-slate-500 text-xs mt-1">المجموعة: {student.group_name}</p>}
-                      </div>
-                    </div>
-                    <Button onClick={() => openAssessmentDialog(student)} className="bg-emerald-500 hover:bg-emerald-600">
-                      <BookOpen className="w-5 h-5 ml-2" />
-                      تقييم الطالب
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Assessed Students — re-evaluation */}
-      <Card className="glass-card border-white/10">
-        <CardHeader>
-          <CardTitle className="text-xl font-bold text-white flex items-center gap-3">
-            <CheckCircle className="w-6 h-6 text-emerald-400" />
-            الطلاب المقيَّمون ({assessedStudents.length})
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {assessedStudents.length === 0 ? (
-            <div className="text-center py-8 text-slate-400">لا يوجد طلاب مقيَّمون بعد</div>
-          ) : (
-            <div className="space-y-4">
-              {assessedStudents.map((student) => (
-                <div key={student.id} className="p-4 rounded-xl bg-slate-800/50 border border-white/5">
-                  <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-full bg-emerald-500/20 flex items-center justify-center">
-                        <User className="w-6 h-6 text-emerald-400" />
-                      </div>
-                      <div>
-                        <h3 className="text-lg font-bold text-white">{student.name}</h3>
-                        <p className="text-slate-400 text-sm">
-                          {student.tajweed_level && <span className="ml-2">التجويد: {student.tajweed_level}</span>}
-                          {student.assessment_count ? <span>عدد التقييمات: {student.assessment_count}</span> : null}
-                        </p>
-                        {student.group_name && <p className="text-slate-500 text-xs mt-1">المجموعة: {student.group_name}</p>}
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <Button size="sm" variant="outline" onClick={() => openHistory(student)} className="border-slate-600 text-slate-300 hover:bg-slate-700">
-                        <History className="w-4 h-4 ml-1" />
-                        السجل
-                      </Button>
-                      <Button size="sm" onClick={() => openAssessmentDialog(student)} className="bg-blue-500 hover:bg-blue-600">
-                        <RefreshCw className="w-4 h-4 ml-1" />
-                        إعادة تقييم
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
+  const dialogs = (
+    <>
       {/* Assessment Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={dialogOpen && !isPhone} onOpenChange={setDialogOpen}>
         <DialogContent className="bg-slate-900 border-slate-700 max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-white text-xl flex items-center gap-2">
@@ -571,6 +482,133 @@ const InitialAssessment = () => {
           </div>
         </DialogContent>
       </Dialog>
+    </>
+  );
+
+  if (isPhone) {
+    return (
+      <>
+        <AssessmentPhone
+          pending={pendingStudents}
+          assessed={assessedStudents}
+          initialTab={searchParams.get('tab')}
+          current={dialogOpen ? selectedStudent : null}
+          onOpen={openAssessmentDialog}
+          onHistory={openHistory}
+        />
+        <AssessmentForm
+          open={dialogOpen}
+          onClose={() => setDialogOpen(false)}
+          student={selectedStudent}
+          again={isReassessment}
+          form={formData}
+          setForm={setFormData}
+          totalPages={calculateTotalPages()}
+          saving={submitting}
+          onToggle={toggleIn}
+          onSave={handleSubmitAssessment}
+        />
+        {dialogs}
+      </>
+    );
+  }
+
+  return (
+    <div className="space-y-8 animate-fadeIn" data-testid="initial-assessment-page">
+      <div>
+        <h1 className="text-2xl font-bold text-white">تقييم الطلاب</h1>
+        <p className="text-slate-400">تسجيل الحفظ السابق ومستوى التجويد وتصنيف الأجزاء، مع إمكانية إعادة التقييم</p>
+      </div>
+
+      {/* Pending Students */}
+      <Card className="glass-card border-white/10">
+        <CardHeader>
+          <CardTitle className="text-xl font-bold text-white flex items-center gap-3">
+            <AlertCircle className="w-6 h-6 text-amber-400" />
+            طلاب بحاجة للتقييم ({pendingStudents.length})
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {pendingStudents.length === 0 ? (
+            <div className="text-center py-12 text-slate-400">
+              <CheckCircle className="w-16 h-16 mx-auto mb-4 text-emerald-500 opacity-50" />
+              <p>جميع الطلاب تم تقييمهم</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {pendingStudents.map((student) => (
+                <div key={student.id} className="p-4 rounded-xl bg-slate-800/50 border border-amber-500/30 hover:border-emerald-500/30 transition-all">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-full bg-amber-500/20 flex items-center justify-center">
+                        <User className="w-6 h-6 text-amber-400" />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-bold text-white">{student.name}</h3>
+                        <p className="text-slate-400 text-sm">{student.email}</p>
+                        {student.group_name && <p className="text-slate-500 text-xs mt-1">المجموعة: {student.group_name}</p>}
+                      </div>
+                    </div>
+                    <Button onClick={() => openAssessmentDialog(student)} className="bg-emerald-500 hover:bg-emerald-600">
+                      <BookOpen className="w-5 h-5 ml-2" />
+                      تقييم الطالب
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Assessed Students — re-evaluation */}
+      <Card className="glass-card border-white/10">
+        <CardHeader>
+          <CardTitle className="text-xl font-bold text-white flex items-center gap-3">
+            <CheckCircle className="w-6 h-6 text-emerald-400" />
+            الطلاب المقيَّمون ({assessedStudents.length})
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {assessedStudents.length === 0 ? (
+            <div className="text-center py-8 text-slate-400">لا يوجد طلاب مقيَّمون بعد</div>
+          ) : (
+            <div className="space-y-4">
+              {assessedStudents.map((student) => (
+                <div key={student.id} className="p-4 rounded-xl bg-slate-800/50 border border-white/5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-full bg-emerald-500/20 flex items-center justify-center">
+                        <User className="w-6 h-6 text-emerald-400" />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-bold text-white">{student.name}</h3>
+                        <p className="text-slate-400 text-sm">
+                          {student.tajweed_level && <span className="ml-2">التجويد: {student.tajweed_level}</span>}
+                          {student.assessment_count ? <span>عدد التقييمات: {student.assessment_count}</span> : null}
+                        </p>
+                        {student.group_name && <p className="text-slate-500 text-xs mt-1">المجموعة: {student.group_name}</p>}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="outline" onClick={() => openHistory(student)} className="border-slate-600 text-slate-300 hover:bg-slate-700">
+                        <History className="w-4 h-4 ml-1" />
+                        السجل
+                      </Button>
+                      <Button size="sm" onClick={() => openAssessmentDialog(student)} className="bg-blue-500 hover:bg-blue-600">
+                        <RefreshCw className="w-4 h-4 ml-1" />
+                        إعادة تقييم
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {dialogs}
     </div>
   );
 };

@@ -26,7 +26,7 @@ const norm = (s) => (s || '').toString().toLowerCase()
   .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').trim();
 
 // شريط بحث عام للمدير: يصل مباشرة لمجموعة أو طالب أو خدمة/ميزة في الموقع.
-const GlobalSearch = () => {
+const GlobalSearch = ({ autoFocus = false }) => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const navigate = useNavigate();
@@ -96,6 +96,7 @@ const GlobalSearch = () => {
       <div className={`flex items-center gap-2 rounded-xl border px-3 py-2 ${isDark ? 'bg-slate-800/60 border-white/10' : 'bg-white border-slate-200 shadow-sm'}`}>
         <Search className="w-5 h-5 text-emerald-500 shrink-0" />
         <input
+          autoFocus={autoFocus}
           value={q}
           onChange={(e) => { setQ(e.target.value); setFocused(true); }}
           onFocus={() => setFocused(true)}

@@ -7,6 +7,8 @@ import { Label } from './ui/label';
 import { Textarea } from './ui/textarea';
 import { toast } from 'sonner';
 import { ClipboardList, Loader2 } from 'lucide-react';
+import PlanForm from './mobile/PlanForm';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -75,16 +77,19 @@ const JuzOrderPicker = ({ order, onChange, limit, hint }) => {
 // خطة الطالب: نوعها (حفظ جديد / مراجعة / الاثنان)، مقدار كل تسميع، ترتيب الأجزاء،
 // تحضير المفصّل (5–30 جزءًا) بترتيب سير الطالب، الهدف وتاريخه.
 const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
+  const isPhone = useIsPhone();
   const [form, setForm] = useState(EMPTY);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exists, setExists] = useState(false);
 
   useEffect(() => {
-    if (!open || !student) return;
+    if (!open || !student) return undefined;
+    let current = true; // خطة طالب أُغلقت نافذته لا تُكتب في نافذة طالب آخر
     setLoading(true);
     axios.get(`${API}/students/${student.id}/memorization-plan`)
       .then((r) => {
+        if (!current) return;
         const p = r.data || {};
         setExists(!!p.student_id);
         setForm({
@@ -102,8 +107,10 @@ const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
           notes: p.notes || '',
         });
       })
-      .catch(() => setForm(EMPTY))
-      .finally(() => setLoading(false));
+      // نموذج فارغ عند فشل التحميل يعني أن الحفظ يمسح خطة الطالب الموجودة، فنغلق بدل ذلك
+      .catch(() => { if (current) { toast.error('تعذّر تحميل الخطة، حاول مرة أخرى'); onOpenChange(false); } })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
   }, [open, student]);
 
   const num = (v) => (v === '' || v === null ? null : parseInt(v, 10));
@@ -153,6 +160,24 @@ const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
     const rest = n % 20;
     return [juz ? `${juz} جزء كامل` : '', rest ? `${rest} صفحة` : ''].filter(Boolean).join(' + ') + ' في كل تسميع';
   })();
+
+  if (isPhone) {
+    return (
+      <PlanForm
+        open={open}
+        onClose={() => onOpenChange(false)}
+        student={student}
+        loading={loading}
+        saving={saving}
+        exists={exists}
+        form={form}
+        setForm={setForm}
+        mufassalTargets={MUFASSAL_TARGETS}
+        onMufassal={setMufassal}
+        onSave={save}
+      />
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

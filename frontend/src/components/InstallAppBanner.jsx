@@ -45,7 +45,7 @@ const InstallAppBanner = () => {
 
   if (!show) return null;
   return (
-    <div className="fixed bottom-3 inset-x-3 md:right-auto md:left-6 md:w-96 z-50 rounded-xl border border-emerald-500/40 bg-slate-900 text-white shadow-2xl p-3 flex items-start gap-3"
+    <div className="install-banner print:hidden fixed bottom-3 inset-x-3 md:right-auto md:left-6 md:w-96 z-50 rounded-xl border border-emerald-500/40 bg-slate-900 text-white shadow-2xl p-3 flex items-start gap-3"
       dir="rtl" data-testid="install-banner">
       <img src="/icons/icon-192.png" alt="" className="w-11 h-11 rounded-lg bg-white shrink-0" />
       <div className="flex-1 min-w-0 text-sm">

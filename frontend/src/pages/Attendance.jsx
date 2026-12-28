@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
@@ -13,18 +14,24 @@ import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import StudentLink from '../components/StudentLink';
+import AttendancePhone from '../components/mobile/AttendancePhone';
+import { useIsPhone } from '../hooks/useIsPhone';
+import { dayFromParams } from '../lib/day';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 const Attendance = () => {
+  const isPhone = useIsPhone();
+  const [searchParams] = useSearchParams(); // ?group= و?date= من شاشات الجوال
   const [groups, setGroups] = useState([]);
   const [selectedGroup, setSelectedGroup] = useState('');
   const [students, setStudents] = useState([]);
   const [attendance, setAttendance] = useState({});
   const [excuseReasons, setExcuseReasons] = useState({});
-  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [selectedDate, setSelectedDate] = useState(() => dayFromParams(searchParams));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingIds, setSavingIds] = useState([]); // الجوال: حفظ مستقل لكل طالب
   
   // Term selection for viewing old records
   const [terms, setTerms] = useState([]);
@@ -36,7 +43,7 @@ const Attendance = () => {
   const [selectedStudentForExcuse, setSelectedStudentForExcuse] = useState(null);
   const [excuseReason, setExcuseReason] = useState('');
   
-  // Interaction badge dialog state
+  // Interaction points dialog state
   const [interactionDialogOpen, setInteractionDialogOpen] = useState(false);
   const [selectedStudentForInteraction, setSelectedStudentForInteraction] = useState(null);
   const [interactionNotes, setInteractionNotes] = useState('');
@@ -78,7 +85,8 @@ const Attendance = () => {
       const response = await axios.get(`${API}/groups`);
       setGroups(response.data);
       if (response.data.length > 0) {
-        setSelectedGroup(response.data[0].id);
+        const wanted = response.data.find((g) => g.id === searchParams.get('group'));
+        setSelectedGroup((wanted || response.data[0]).id);
       }
     } catch (error) {
       console.error('Error:', error);
@@ -158,17 +166,33 @@ const Attendance = () => {
     }
   };
 
-  // T2: تعليم كل الطلاب "حاضر" دفعةً واحدة (ثم يُستثنى الغائبون فرديًا)
-  const handleMarkAllPresent = async () => {
+  // الجوال: تظهر الحالة فور النقر، وتعود كما كانت إن فشل الحفظ
+  const markQuick = async (studentId, status) => {
+    const before = attendance[studentId];
+    if (before === status) return;
+    setSavingIds((ids) => [...ids, studentId]);
+    setAttendance((prev) => ({ ...prev, [studentId]: status }));
+    try {
+      await axios.post(`${API}/attendance`, { student_id: studentId, date: format(selectedDate, 'yyyy-MM-dd'), status });
+    } catch (error) {
+      setAttendance((prev) => ({ ...prev, [studentId]: before }));
+      toast.error(error.response?.data?.detail || 'فشل تسجيل الحضور');
+    } finally {
+      setSavingIds((ids) => ids.filter((id) => id !== studentId));
+    }
+  };
+
+  // T2: تعليم الطلاب "حاضر" دفعةً واحدة (ثم يُستثنى الغائبون فرديًا). الجوال يرسل من لم يُسجَّل بعد فقط.
+  const handleMarkAllPresent = async (list = students) => {
     if (isViewingOldTerm) { toast.error('لا يمكن التعديل على سجلات الفصول السابقة'); return; }
-    if (!students.length) return;
+    if (!list.length) return;
     setSaving(true);
     try {
       const dateStr = format(selectedDate, 'yyyy-MM-dd');
-      const records = students.map((s) => ({ student_id: s.id, status: 'present' }));
+      const records = list.map((s) => ({ student_id: s.id, status: 'present' }));
       const res = await axios.post(`${API}/attendance/bulk`, { date: dateStr, records });
       const map = {};
-      students.forEach((s) => { map[s.id] = 'present'; });
+      list.forEach((s) => { map[s.id] = 'present'; });
       setAttendance((prev) => ({ ...prev, ...map }));
       toast.success(res.data.message || 'تم تعليم الكل حاضر');
     } catch (error) {
@@ -196,7 +220,7 @@ const Attendance = () => {
     setSelectedStudentForExcuse(null);
   };
 
-  // منح شارة التفاعل
+  // منح نقاط التفاعل
   const handleInteractionClick = (student) => {
     setSelectedStudentForInteraction(student);
     setInteractionNotes('');
@@ -212,12 +236,12 @@ const Attendance = () => {
         student_id: selectedStudentForInteraction.id,
         notes: interactionNotes
       });
-      toast.success(`تم منح شارة التفاعل و10 نقاط للطالب ${selectedStudentForInteraction.name}`);
+      toast.success(`تم منح ${selectedStudentForInteraction.name} 10 نقاط تفاعل`);
       setInteractionDialogOpen(false);
       setInteractionNotes('');
       setSelectedStudentForInteraction(null);
     } catch (error) {
-      toast.error(error.response?.data?.detail || 'فشل في منح شارة التفاعل');
+      toast.error(error.response?.data?.detail || 'فشل في منح نقاط التفاعل');
     } finally {
       setSaving(false);
     }
@@ -257,6 +281,126 @@ const Attendance = () => {
       <div className="flex items-center justify-center h-64">
         <div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
       </div>
+    );
+  }
+
+  const dialogs = (
+    <>
+      {/* Excuse Reason Dialog */}
+      <Dialog open={excuseDialogOpen} onOpenChange={setExcuseDialogOpen}>
+        <DialogContent className="bg-slate-900 border-slate-700 text-white">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold">
+              تسجيل عذر للطالب {selectedStudentForExcuse?.name}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label className="text-slate-300">سبب العذر</Label>
+              <Input
+                value={excuseReason}
+                onChange={(e) => setExcuseReason(e.target.value)}
+                placeholder="مثال: مريض، سفر، ظروف عائلية..."
+                className="bg-slate-800 border-slate-700 text-white"
+              />
+              {isPhone && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {['مريض', 'سفر', 'ظرف عائلي', 'دراسة'].map((r) => (
+                    <button key={r} type="button" onClick={() => setExcuseReason(r)}
+                      className={`h-11 px-4 rounded-full border text-sm font-bold ${excuseReason === r ? 'bg-amber-500 border-transparent' : 'border-slate-600 text-slate-200'}`}>
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button 
+              variant="ghost" 
+              onClick={() => setExcuseDialogOpen(false)}
+              className="text-slate-400"
+            >
+              إلغاء
+            </Button>
+            <Button 
+              onClick={handleExcuseSubmit}
+              className="bg-amber-600 hover:bg-amber-700"
+              disabled={saving}
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'تأكيد'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Interaction Points Dialog */}
+      <Dialog open={interactionDialogOpen} onOpenChange={setInteractionDialogOpen}>
+        <DialogContent className="bg-slate-900 border-slate-700 text-white">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-pink-400" />
+              منح نقاط التفاعل
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="p-4 rounded-xl bg-pink-500/10 border border-pink-500/30 text-center">
+              <p className="text-pink-400 text-lg font-bold">{selectedStudentForInteraction?.name}</p>
+              <p className="text-slate-400 text-sm mt-1">سيحصل على 10 نقاط تفاعل</p>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-slate-300">ملاحظات (اختياري)</Label>
+              <Textarea
+                value={interactionNotes}
+                onChange={(e) => setInteractionNotes(e.target.value)}
+                placeholder="سبب منح النقاط..."
+                className="bg-slate-800 border-slate-700 text-white"
+              />
+            </div>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button 
+              variant="ghost" 
+              onClick={() => setInteractionDialogOpen(false)}
+              className="text-slate-400"
+            >
+              إلغاء
+            </Button>
+            <Button 
+              onClick={handleInteractionSubmit}
+              className="bg-pink-600 hover:bg-pink-700"
+              disabled={saving}
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'منح النقاط'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+
+  if (isPhone) {
+    return (
+      <>
+        <AttendancePhone
+          dayBar={{
+            date: selectedDate, onDate: setSelectedDate, groups, groupId: selectedGroup, onGroup: setSelectedGroup,
+            terms, termId: selectedTermId, onTerm: handleTermChange,
+          }}
+          students={students}
+          attendance={attendance}
+          excuseReasons={excuseReasons}
+          saving={saving}
+          savingIds={savingIds}
+          readOnly={!!isViewingOldTerm}
+          groupId={selectedGroup}
+          onMark={markQuick}
+          onExcuse={handleExcusedClick}
+          onMarkRest={handleMarkAllPresent}
+          onInteraction={handleInteractionClick}
+        />
+        {dialogs}
+      </>
     );
   }
 
@@ -345,7 +489,7 @@ const Attendance = () => {
               </CardTitle>
               {/* T2: تسجيل حضور بنقرة واحدة */}
               {students.length > 0 && !isViewingOldTerm && (
-                <Button onClick={handleMarkAllPresent} disabled={saving} className="bg-emerald-600 hover:bg-emerald-700">
+                <Button onClick={() => handleMarkAllPresent()} disabled={saving} className="bg-emerald-600 hover:bg-emerald-700">
                   <UserCheck className="w-4 h-4 ml-1" /> تعليم الكل حاضر
                 </Button>
               )}
@@ -403,7 +547,7 @@ const Attendance = () => {
                           onClick={() => handleInteractionClick(student)}
                           className="bg-pink-500/20 text-pink-400 hover:bg-pink-500/30 transition-all"
                           disabled={saving}
-                          title="منح شارة التفاعل"
+                          title="منح نقاط التفاعل"
                         >
                           <Sparkles className="w-4 h-4" />
                         </Button>
@@ -456,86 +600,7 @@ const Attendance = () => {
         </CardContent>
       </Card>
 
-      {/* Excuse Reason Dialog */}
-      <Dialog open={excuseDialogOpen} onOpenChange={setExcuseDialogOpen}>
-        <DialogContent className="bg-slate-900 border-slate-700 text-white">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-bold">
-              تسجيل عذر للطالب {selectedStudentForExcuse?.name}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="space-y-2">
-              <Label className="text-slate-300">سبب العذر</Label>
-              <Input
-                value={excuseReason}
-                onChange={(e) => setExcuseReason(e.target.value)}
-                placeholder="مثال: مريض، سفر، ظروف عائلية..."
-                className="bg-slate-800 border-slate-700 text-white"
-              />
-            </div>
-          </div>
-          <DialogFooter className="gap-2">
-            <Button 
-              variant="ghost" 
-              onClick={() => setExcuseDialogOpen(false)}
-              className="text-slate-400"
-            >
-              إلغاء
-            </Button>
-            <Button 
-              onClick={handleExcuseSubmit}
-              className="bg-amber-600 hover:bg-amber-700"
-              disabled={saving}
-            >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'تأكيد'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Interaction Badge Dialog */}
-      <Dialog open={interactionDialogOpen} onOpenChange={setInteractionDialogOpen}>
-        <DialogContent className="bg-slate-900 border-slate-700 text-white">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-bold flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-pink-400" />
-              منح شارة التفاعل
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-4">
-            <div className="p-4 rounded-xl bg-pink-500/10 border border-pink-500/30 text-center">
-              <p className="text-pink-400 text-lg font-bold">{selectedStudentForInteraction?.name}</p>
-              <p className="text-slate-400 text-sm mt-1">سيحصل على شارة ⭐ المتفاعل و +10 نقاط</p>
-            </div>
-            <div className="space-y-2">
-              <Label className="text-slate-300">ملاحظات (اختياري)</Label>
-              <Textarea
-                value={interactionNotes}
-                onChange={(e) => setInteractionNotes(e.target.value)}
-                placeholder="سبب منح الشارة..."
-                className="bg-slate-800 border-slate-700 text-white"
-              />
-            </div>
-          </div>
-          <DialogFooter className="gap-2">
-            <Button 
-              variant="ghost" 
-              onClick={() => setInteractionDialogOpen(false)}
-              className="text-slate-400"
-            >
-              إلغاء
-            </Button>
-            <Button 
-              onClick={handleInteractionSubmit}
-              className="bg-pink-600 hover:bg-pink-700"
-              disabled={saving}
-            >
-              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'منح الشارة'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {dialogs}
     </div>
   );
 };

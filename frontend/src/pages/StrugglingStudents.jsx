@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import StudentLink from '../components/StudentLink';
 import MosqueIcon from '../components/icons/MosqueIcon';
+import StrugglingPhone from '../components/mobile/StrugglingPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -39,7 +41,7 @@ const CRITERIA_FIELDS = [
   { key: 'attendance_min_rate', label: 'الحد الأدنى لنسبة الحضور %', hint: 'نسبة الحضور خلال المدة', min: 0, max: 100 },
 ];
 
-const StrugglingStudents = () => {
+const StrugglingStudentsDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const isAdmin = user?.role === 'admin';
@@ -395,5 +397,7 @@ const StrugglingStudents = () => {
     </div>
   );
 };
+
+const StrugglingStudents = () => (useIsPhone() ? <StrugglingPhone /> : <StrugglingStudentsDesktop />);
 
 export default StrugglingStudents;

@@ -4,13 +4,14 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { Trophy, Medal, Users, Eye, TrendingUp, Target, BookOpen, UserCheck, FileText, Sparkles, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const SheikhRankings = () => {
+const SheikhRankingsDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [data, setData] = useState({ students: [], groups: [] });
@@ -313,5 +314,8 @@ const SheikhRankings = () => {
     </div>
   );
 };
+
+// في الجوال دخلت في «إحصائيات الطلاب»
+const SheikhRankings = () => (useIsPhone() ? <Navigate to="/student-stats" replace /> : <SheikhRankingsDesktop />);
 
 export default SheikhRankings;

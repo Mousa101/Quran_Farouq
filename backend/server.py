@@ -32,7 +32,6 @@ from models import (
     HomeworkCreate, Homework, HomeworkSubmission,
     AdminExamCreate, AdminExam,
     TajweedExamCreate, TajweedExam,
-    WEEKLY_BADGES, WeeklyBadge, BadgeTypeCreate, BadgeAssign, BadgeRemove,
     OnlineExamCreate, OnlineExam, ExamSubmissionCreate, ExamSubmission, ExamQuestion,
     Term, TermArchive, AuditLog,
     calculate_pages_from_juz, PAGES_PER_JUZ, TOTAL_QURAN_PAGES,
@@ -351,6 +350,7 @@ async def _login(credentials: UserLogin, role: Optional[str] = None):
             name=user["name"],
             role=user["role"],
             group_id=user.get("group_id"),
+            profile_image=user.get("profile_image"),
             is_activated=user.get("is_activated", True),
             is_assistant=bool(user.get("is_assistant")),
             permissions=user.get("permissions") if user.get("is_assistant") else None
@@ -615,11 +615,11 @@ ASSISTANT_RULES = [
     ("/reports/group-report", ("statistics", "groups"), ()),
 ]
 # متاحة لأي مدير مساعد (حسابه الشخصي + الصفحة الرئيسية)
-ASSISTANT_OPEN = ("/auth/me", "/auth/login", "/users/me", "/notifications", "/health",
+ASSISTANT_OPEN = ("/auth/me", "/auth/app-session", "/auth/login", "/users/me", "/notifications", "/health",
                   "/admin/dashboard-stats")
 # قوائم مرجعية تحتاجها أغلب الصفحات — قراءة فقط
 ASSISTANT_OPEN_GET = ("/groups", "/students", "/sheikhs", "/users", "/admin/sheikhs", "/config/points",
-                      "/quran", "/badges", "/tracking-items", "/announcements",
+                      "/quran", "/ui-settings", "/tracking-items", "/announcements",
                       "/settings/excellence-points", "/settings/tracking-submission")
 ASSISTANT_OPEN_GET_EXACT = ("/terms", "/terms/active")
 
@@ -648,6 +648,26 @@ def assistant_can_access(method: str, path: str, permissions) -> bool:
     return bool(perms & allowed)
 
 
+APP_SESSION_DAYS = 30
+
+
+def _account_blocked(user: dict) -> bool:
+    """نفس شروط تسجيل الدخول: طالب غير مفعّل، أو مدير مساعد موقوف."""
+    if user.get("role") == "student" and not user.get("is_activated", True):
+        return True
+    return bool(user.get("is_assistant") and user.get("is_active") is False)
+
+
+async def check_app_session(payload: dict):
+    """جلسة التطبيق طويلة، فلا نكتفي بصلاحية التوكن: الحساب ودوره وكلمة مروره كما كانت عند إصدارها."""
+    user = await db.users.find_one(
+        {"id": payload.get("user_id")},
+        {"_id": 0, "role": 1, "is_activated": 1, "is_assistant": 1, "is_active": 1, "password_hash": 1})
+    if (not user or user.get("role") != payload.get("role") or _account_blocked(user)
+            or _password_mark(user) != payload.get("app")):
+        raise HTTPException(status_code=401, detail="انتهت الجلسة، سجّل الدخول من جديد")
+
+
 async def enforce_assistant_permissions(request: Request):
     """Dependency على كل مسارات /api: يقيّد المدير المساعد بأقسامه. لا يمسّ باقي الأدوار."""
     auth_header = request.headers.get("Authorization") or ""
@@ -657,6 +677,8 @@ async def enforce_assistant_permissions(request: Request):
         payload = jwt.decode(auth_header[7:].strip(), SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError:
         return  # نقطة النهاية نفسها بترفض التوكن
+    if payload.get("app"):
+        await check_app_session(payload)
     if payload.get("role") != "admin":
         return
     user = await db.users.find_one(
@@ -969,6 +991,30 @@ async def reject_pending_registration(user_id: str, current_user: dict = Depends
 
     return {"message": "تم حذف طلب التسجيل بنجاح"}
 
+def _password_mark(user: dict) -> str:
+    """بصمة قصيرة لكلمة المرور الحالية: تغييرها ينهي جلسات التطبيق المفتوحة."""
+    import hashlib
+    return hashlib.sha256((user.get("password_hash") or "").encode()).hexdigest()[:16]
+
+
+@api_router.post("/auth/app-session")
+async def start_app_session(current_user: dict = Depends(get_current_user)):
+    """جلسة 30 يومًا لتطبيق الهاتف، تتجدد مع كل فتح للتطبيق (جلسة الموقع تبقى 24 ساعة).
+    بخلاف جلسة الموقع، تُفحص مقابل قاعدة البيانات في كل طلب (check_app_session)، فحذف الحساب
+    أو إيقافه أو تغيير دوره أو كلمة مروره ينهيها فورًا."""
+    user = await db.users.find_one({"id": current_user["user_id"]}, {"_id": 0})
+    if not user or user.get("role") != current_user.get("role") or _account_blocked(user):
+        raise HTTPException(status_code=401, detail="انتهت الجلسة، سجّل الدخول من جديد")
+    token = create_access_token({
+        "user_id": user["id"],
+        "email": user["email"],
+        "name": user["name"],
+        "role": user["role"],
+        "app": _password_mark(user),
+    }, timedelta(days=APP_SESSION_DAYS))
+    return {"token": token, "expires_in_days": APP_SESSION_DAYS}
+
+
 @api_router.get("/auth/me", response_model=UserResponse)
 async def get_me(current_user: dict = Depends(get_current_user)):
     user = await db.users.find_one({"id": current_user["user_id"]}, {"_id": 0})
@@ -980,6 +1026,7 @@ async def get_me(current_user: dict = Depends(get_current_user)):
         name=user["name"],
         role=user["role"],
         group_id=user.get("group_id"),
+        profile_image=user.get("profile_image"),
         is_assistant=bool(user.get("is_assistant")),
         permissions=user.get("permissions") if user.get("is_assistant") else None
     )
@@ -1268,8 +1315,8 @@ async def get_all_sheikhs(current_user: dict = Depends(get_current_user)):
 
 @api_router.post("/students/{student_id}/initial-assessment")
 async def submit_initial_assessment(student_id: str, data: InitialAssessment, current_user: dict = Depends(get_current_user)):
-    """Submit initial assessment for a new student (Sheikh only)"""
-    ensure_role(current_user, "sheikh", "فقط المشرف يمكنه تقييم الطالب")
+    """تقييم الطالب أو إعادة تقييمه: المشرف لطلاب مجموعاته، والمدير لأي طالب (المساعد بصلاحية «الطلاب»)."""
+    ensure_role(current_user, ["sheikh", "admin"], "فقط المشرف أو المدير يمكنه تقييم الطالب")
     
     # Get student
     student = await db.users.find_one({"id": student_id, "role": "student"})
@@ -1279,9 +1326,10 @@ async def submit_initial_assessment(student_id: str, data: InitialAssessment, cu
     # الطالب يجب أن يكون ضمن **أي** من مجموعات المشرف
     # (كان `find_one` بيجيب مجموعة واحدة فقط، فالمشرف صاحب أكثر من مجموعة
     #  ما كان يقدر يقيّم إلا طلاب مجموعة واحدة منها)
-    gids = await _sheikh_group_ids(current_user["user_id"])
-    if student.get("group_id") not in gids:
-        raise HTTPException(status_code=403, detail="الطالب ليس في مجموعتك")
+    if current_user["role"] == "sheikh":
+        gids = await _sheikh_group_ids(current_user["user_id"])
+        if student.get("group_id") not in gids:
+            raise HTTPException(status_code=403, detail="الطالب ليس في مجموعتك")
     
     # Validate tajweed level
     valid_levels = ["تلاوة عامة", "تمهيدية", "متوسطة", "متقدمة", "إجازة", "اتقان", "سند غيبي", "روايات أخرى"]
@@ -1664,8 +1712,6 @@ DB_INDEXES = {
     "schedule_slots": [[("schedule_id", 1)]],
     "registration_codes": [[("code", 1)]],
     "competitions": [[("id", 1)]],
-    "weekly_badges": [[("student_id", 1)]],
-    "badge_types": [[("id", 1)]],
     "settings": [[("key", 1)]],
     "chat_messages": [[("student_id", 1), ("created_at", 1)], [("sheikh_id", 1)],
                       [("student_id", 1), ("sheikh_id", 1)],
@@ -2530,6 +2576,22 @@ def _new_pages_of(r):
     return np_ or 0
 
 
+def _recitation_days(recs):
+    """أيام التسميع: (سمّع فيها، لم يسمّع، اجتاز). اليوم يُحسب مرة واحدة. منها نسبة التسميع في صفحات الطالب والإحصائيات."""
+    recited, missed, passed = set(), set(), set()
+    for r in recs:
+        day = str(r.get("created_at") or "")[:10]
+        if not day:
+            continue
+        if r.get("did_not_recite"):
+            missed.add(day)
+            continue
+        recited.add(day)
+        if r.get("passed_minimum") or r.get("passed_review_minimum"):
+            passed.add(day)
+    return len(recited), len(missed), len(passed)
+
+
 @api_router.get("/reports/teachers")
 async def teachers_report(term_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
     """A2 — مؤشرات أداء لكل مشرف: عدد طلابه، نسبة الحضور، التسميعات، الصفحات، متوسط النقاط، نسبة تسليم المتابعة."""
@@ -2679,6 +2741,7 @@ async def juz_classification_report(group_id: Optional[str] = None, current_user
 
 # ============== جدول إحصائيات الطلاب (فلاتر + ترتيب + تصدير) ==============
 STUDENT_STATS_NUMERIC = {"total_memorization", "new_memorization", "review", "attendance", "tracking",
+                         "attendance_rate", "recitation_rate",
                          "tracking_prayers", "tracking_sitting", "age", "average",
                          "tracking_fajr", "tracking_dhuhr", "tracking_asr", "tracking_maghrib", "tracking_isha",
                          "tracking_quran_minutes",
@@ -2794,8 +2857,9 @@ async def _build_student_stats(current_user, group_id=None, student_id=None,
             annual_by[a["student_id"]] = a
 
     recs = await db.recitations.find(
-        {"student_id": {"$in": sids}, "did_not_recite": {"$ne": True}},
-        {"_id": 0, "student_id": 1, "new_pages": 1, "pages_count": 1, "recitation_type": 1, "review_pages": 1, "term_id": 1},
+        {"student_id": {"$in": sids}},
+        {"_id": 0, "student_id": 1, "new_pages": 1, "pages_count": 1, "recitation_type": 1, "review_pages": 1, "term_id": 1,
+         "did_not_recite": 1, "created_at": 1},
     ).to_list(200000)
     att_q = {"student_id": {"$in": sids}}
     track_q = {"student_id": {"$in": sids}}
@@ -2857,13 +2921,17 @@ async def _build_student_stats(current_user, group_id=None, student_id=None,
         review_pages = sum((r.get("review_pages") or 0) for r in scoped)
         satts = att_by.get(s["id"], [])
         present = sum(1 for a in satts if a.get("status") == "present")
+        recited_days, missed_days, _ = _recitation_days(scoped)
         age = _age_from_birthdate(s.get("birth_date"))
         rows.append({
             "student_id": s["id"], "name": s.get("name") or "", "group_name": group_names.get(gid, ""),
             "total_memorization": prev + total_new_all,
             "new_memorization": new_pages,
             "review": review_pages,
-            "attendance": present,  # عدد أيام حضور الطالب خلال الفصل (بدل النسبة)
+            "attendance": present,  # عدد أيام حضور الطالب خلال الفصل
+            # النسبتان كما في صفحة الطالب. فارغة إن لم يُسجَّل له شيء بعد
+            "attendance_rate": round(present / len(satts) * 100, 1) if satts else None,
+            "recitation_rate": round(recited_days / (recited_days + missed_days) * 100, 1) if recited_days + missed_days else None,
             "tracking": track_by.get(s["id"], 0),
             # تقسيم ورق المتابعة: الصلوات + الجلوس مع القرآن ضمن المدة المختارة
             "tracking_prayers": prayers_by.get(s["id"], 0),
@@ -2940,6 +3008,7 @@ async def export_student_stats_excel(group_id: Optional[str] = None, student_id:
                                      tracking_period: str = "term",
                                      competition: Optional[str] = None,
                                      admin_test: Optional[str] = None,
+                                     grade: Optional[str] = None, min_average: Optional[float] = None,
                                      current_user: dict = Depends(get_current_user)):
     """تصدير جدول إحصائيات الطلاب إلى Excel (بنفس الفلاتر والترتيب)."""
     ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
@@ -2949,6 +3018,10 @@ async def export_student_stats_excel(group_id: Optional[str] = None, student_id:
         competition = None
     rows = await _build_student_stats(current_user, group_id, student_id, term_id, sort_by, order,
                                       tracking_period, competition, admin_test)
+    if grade:
+        rows = [r for r in rows if r["grade"] == grade]
+    if min_average is not None:
+        rows = [r for r in rows if r["average"] is not None and r["average"] >= min_average]
     period_label = TRACKING_PERIOD_LABELS[tracking_period]
     output = io.BytesIO()
     wb = xlsxwriter.Workbook(output, {'in_memory': True})
@@ -2957,16 +3030,17 @@ async def export_student_stats_excel(group_id: Optional[str] = None, student_id:
     cell_f = wb.add_format({'border': 1, 'align': 'center'})
     sh = wb.add_worksheet('إحصائيات الطلاب')
     sh.right_to_left()
-    sh.merge_range('A1:X1', f'جدول إحصائيات الطلاب — ورق المتابعة حسب: {period_label}', title_f)
+    sh.merge_range('A1:Z1', f'جدول إحصائيات الطلاب — ورق المتابعة حسب: {period_label}', title_f)
     headers = ['#', 'الطالب', 'المجموعة', 'الحفظ الكلي (ص)', 'الحفظ الجديد (ص)', 'المراجعة (ص)',
                'أيام الحضور', 'أوراق المتابعة', 'الصلوات', 'الجلوس مع القرآن (أيام)', 'آخر ورقة',
                'المسابقة السنوية', 'الحافظ الصغير',
                'العمر', 'الصف', 'المعدل %', 'المختبَرة إداريًا (جزء)', 'علامة المسابقة السنوية',
-               'الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء', 'ساعات الجلوس مع القرآن']
+               'الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء', 'ساعات الجلوس مع القرآن',
+               'نسبة الحضور %', 'نسبة التسميع %']
     for c, h in enumerate(headers):
         sh.write(2, c, h, head_f)
     sh.set_column('A:A', 5); sh.set_column('B:B', 22); sh.set_column('C:C', 16)
-    sh.set_column('D:J', 14); sh.set_column('K:K', 14); sh.set_column('L:M', 18); sh.set_column('N:P', 12); sh.set_column('Q:R', 18); sh.set_column('S:X', 12)
+    sh.set_column('D:J', 14); sh.set_column('K:K', 14); sh.set_column('L:M', 18); sh.set_column('N:P', 12); sh.set_column('Q:R', 18); sh.set_column('S:Z', 12)
     for i, r in enumerate(rows, 1):
         row = i + 2
         last = r.get("last_sheet") or {}
@@ -2991,6 +3065,8 @@ async def export_student_stats_excel(group_id: Optional[str] = None, student_id:
         for c, k in enumerate(PRAYER_KEYS, 18):
             sh.write(row, c, r.get(f"tracking_{k}", 0), cell_f)
         sh.write(row, 23, round((r.get("tracking_quran_minutes") or 0) / 60, 1), cell_f)
+        for c, k in enumerate(("attendance_rate", "recitation_rate"), 24):
+            sh.write(row, c, r[k] if r[k] is not None else "", cell_f)
     wb.close()
     return _xlsx_response(output, f"student_stats_{datetime.now().strftime('%Y%m%d')}.xlsx")
 
@@ -3116,112 +3192,62 @@ def get_current_week_start():
     saturday = today - timedelta(days=days_since_saturday)
     return saturday.isoformat()
 
-async def check_and_reset_weekly_badges():
-    """فحص وإعادة تعيين الشارات في بداية كل أسبوع"""
-    current_week = get_current_week_start()
-    # تحديث جميع الطلاب - إعادة تعيين الشارات الأسبوعية
-    await db.student_points.update_many(
-        {"last_badge_week": {"$ne": current_week}},
-        {"$set": {"weekly_badges": [], "last_badge_week": current_week}}
-    )
+def _saturday_of(week_start: str) -> str:
+    """بداية الأسبوع (السبت) لأي تاريخ فيه — الورقة تُحفظ بتاريخ واحد مهما كان اليوم المُدخل."""
+    from datetime import timedelta
+    try:
+        d = datetime.strptime((week_start or "")[:10], "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="تاريخ الأسبوع غير صالح")
+    return (d - timedelta(days=(d.weekday() + 2) % 7)).isoformat()
 
-async def grant_badge_to_student(student_id: str, badge_id: str, granted_by: str = "system"):
-    """منح شارة للطالب"""
-    
-    if badge_id not in WEEKLY_BADGES:
-        return False
-    
-    badge_info = WEEKLY_BADGES[badge_id]
-    week_start = get_current_week_start()
-    
-    # التحقق من عدم وجود نفس الشارة لهذا الأسبوع
-    existing = await db.weekly_badges.find_one({
-        "student_id": student_id,
-        "badge_id": badge_id,
-        "week_start": week_start
-    })
-    
+
+async def _ensure_own_student(current_user: dict, student_id: str):
+    """المشرف يعمل على أوراق طلاب مجموعاته فقط."""
+    stu = await db.users.find_one({"id": student_id, "role": "student"}, {"_id": 0, "group_id": 1})
+    if not stu or stu.get("group_id") not in await _sheikh_group_ids(current_user["user_id"]):
+        raise HTTPException(status_code=403, detail="هذا الطالب ليس في مجموعاتك")
+
+
+async def _sheet_items(student_id: str, sheikh_id: str) -> list:
+    """بنود ورقة الطالب: بنود مشرف مجموعته، ومعها بنود من يسجّلها إن كان مشرفًا مساعدًا."""
+    items = await get_tracking_items_for_sheikh(await get_sheikh_id_for_student(student_id))
+    known = {i["id"] for i in items}
+    return items + [i for i in await get_tracking_items_for_sheikh(sheikh_id) if i["id"] not in known]
+
+
+async def _save_sheikh_sheet(student_id: str, sheikh_id: str, week_start: str, sheet_data: TrackingSheetData, points: int) -> str:
+    """#10 — ورقة واحدة لكل (طالب + أسبوع): تُحدَّث الموجودة (من الطالب أو سابقة) بدل تكرارها، ثم تُحتسب النقاط من الخام."""
+    existing = await db.tracking_sheets.find_one({"student_id": student_id, "week_start": week_start}, {"_id": 0, "id": 1})
     if existing:
-        return False
-    
-    # إنشاء الشارة
-    badge = WeeklyBadge(
-        student_id=student_id,
-        badge_id=badge_id,
-        badge_name=badge_info["name"],
-        badge_icon=badge_info["icon"],
-        week_start=week_start,
-        granted_by=granted_by
-    )
-    
-    badge_dict = badge.model_dump()
-    badge_dict["granted_at"] = badge_dict["granted_at"].isoformat()
-    await db.weekly_badges.insert_one(badge_dict)
-    
-    # تحديث عداد الشارات للطالب
-    await db.student_points.update_one(
-        {"student_id": student_id},
-        {
-            "$addToSet": {"weekly_badges": badge_id},
-            "$inc": {"badges_count": 1}
-        },
-        upsert=True
-    )
-    
-    return True
+        sheet_id = existing["id"]
+        await db.tracking_sheets.update_one({"id": sheet_id}, {"$set": {
+            "data": sheet_data.model_dump(), "points_earned": points, "sheikh_id": sheikh_id,
+            "updated_by_sheikh": True, "submitted_outside_window": False,
+        }})
+    else:
+        sheet = TrackingSheet(student_id=student_id, sheikh_id=sheikh_id, week_start=week_start, data=sheet_data, points_earned=points)
+        sheet_id = sheet.id
+        doc = sheet.model_dump()
+        doc["created_at"] = doc["created_at"].isoformat()
+        doc["updated_by_sheikh"] = True
+        await db.tracking_sheets.insert_one(doc)
+    await recompute_student_points(student_id)
+    return sheet_id
 
-async def check_worshipper_badge(student_id: str, tracking_points: int, max_points: int = TRACKING_BASE_MAX):
-    """فحص ومنح شارة العابد (90% أو أكثر من ورقة المتابعة)"""
-    if max_points > 0 and tracking_points >= 0.9 * max_points:
-        await grant_badge_to_student(student_id, "worshipper", "system")
-
-async def check_committed_badge(student_id: str):
-    """فحص ومنح شارة الملتزم (حضور كل الدروس)"""
-    # الحصول على الجدول النشط
-    schedule = await db.schedules.find_one({"is_active": True})
-    if not schedule or not schedule.get("lesson_days"):
-        return
-    
-    week_start = get_current_week_start()
-    # حساب عدد أيام الدروس في الأسبوع
-    expected_days = len(schedule.get("lesson_days", []))
-    
-    # حساب الحضور الفعلي
-    attendance_count = await db.attendance.count_documents({
-        "student_id": student_id,
-        "status": "present",
-        "date": {"$gte": week_start}
-    })
-    
-    if attendance_count >= expected_days:
-        await grant_badge_to_student(student_id, "committed", "system")
-
-async def check_memorizer_badge(student_id: str):
-    """فحص ومنح شارة الحافظ (تسميع في كل درس)"""
-    schedule = await db.schedules.find_one({"is_active": True})
-    if not schedule or not schedule.get("lesson_days"):
-        return
-    
-    week_start = get_current_week_start()
-    expected_days = len(schedule.get("lesson_days", []))
-    
-    # حساب عدد التسميعات
-    recitation_count = await db.recitations.count_documents({
-        "student_id": student_id,
-        "created_at": {"$gte": week_start}
-    })
-    
-    if recitation_count >= expected_days:
-        await grant_badge_to_student(student_id, "memorizer", "system")
 
 @api_router.post("/tracking-sheets/manual")
 async def create_tracking_sheet_manual(data: TrackingSheetManualCreate, current_user: dict = Depends(get_current_user)):
     """إدخال ورقة متابعة يدوياً (للمشرف)"""
     ensure_role(current_user, "sheikh", "فقط المشرف يمكنه إدخال ورقة المتابعة")
 
-    # بنود المشرف المخصّصة (#3) — تُحسب وتُخزَّن مثل تسجيل الطالب
-    manual_custom_items = await get_tracking_items_for_sheikh(current_user["user_id"])
-    manual_custom_values = data.custom_values or {}
+    await _ensure_own_student(current_user, data.student_id)
+    data.week_start = _saturday_of(data.week_start)
+
+    # بنود المشرف المخصّصة (#3) — تُحسب وتُخزَّن مثل تسجيل الطالب. ما لم يُرسل يبقى كما سجّله الطالب
+    manual_custom_items = await _sheet_items(data.student_id, current_user["user_id"])
+    saved = await db.tracking_sheets.find_one({"student_id": data.student_id, "week_start": data.week_start}, {"_id": 0, "data": 1})
+    manual_custom_values = data.custom_values or ((saved or {}).get("data") or {}).get("custom_values") or {}
 
     # الجدول اليومي (إن أُرسل) هو مصدر عدد الصلوات وأيام الجلوس
     daily_derived = apply_daily({}, data.daily)
@@ -3260,41 +3286,7 @@ async def create_tracking_sheet_manual(data: TrackingSheetManualCreate, current_
         daily=daily_derived.get("daily"),
     )
     
-    # #10 — ورقة واحدة لكل (طالب + أسبوع): إن وُجدت ورقة (من الطالب أو سابقة) نُحدّثها بدل إنشاء نسخة ثانية
-    existing = await db.tracking_sheets.find_one({"student_id": data.student_id, "week_start": data.week_start})
-    new_data_dict = sheet_data.model_dump()
-    if existing:
-        old_data = existing.get("data") or {}
-        # حافظ على بنود الطالب المخصّصة إن لم يُدخلها المشرف
-        if old_data.get("custom_values") and not new_data_dict.get("custom_values"):
-            new_data_dict["custom_values"] = old_data.get("custom_values")
-        await db.tracking_sheets.update_one(
-            {"id": existing["id"]},
-            {"$set": {
-                "data": new_data_dict,
-                "points_earned": points_breakdown["total_points"],
-                "sheikh_id": current_user["user_id"],
-                "updated_by_sheikh": True,
-                "submitted_outside_window": False,
-            }}
-        )
-        sheet_id = existing["id"]
-    else:
-        sheet = TrackingSheet(
-            student_id=data.student_id,
-            sheikh_id=current_user["user_id"],
-            week_start=data.week_start,
-            data=sheet_data,
-            points_earned=points_breakdown["total_points"]
-        )
-        sheet_dict = sheet.model_dump()
-        sheet_dict["created_at"] = sheet_dict["created_at"].isoformat()
-        sheet_dict["updated_by_sheikh"] = True
-        await db.tracking_sheets.insert_one(sheet_dict)
-        sheet_id = sheet.id
-
-    # إعادة احتساب النقاط من الخام (يمنع الازدواج عند تسجيل الطالب والمشرف لنفس الأسبوع)
-    await recompute_student_points(data.student_id)
+    sheet_id = await _save_sheikh_sheet(data.student_id, current_user["user_id"], data.week_start, sheet_data, points_breakdown["total_points"])
 
     # Notify student
     await create_notification_internal(
@@ -3304,13 +3296,6 @@ async def create_tracking_sheet_manual(data: TrackingSheetManualCreate, current_
         "success"
     )
     
-    # Check for badges
-    total_tracking = await db.tracking_sheets.find({"student_id": data.student_id}, {"_id": 0}).to_list(1000)
-    total_prayers = sum(t["data"].get("prayers_count", 0) for t in total_tracking)
-    
-    if total_prayers >= 100:
-        await award_badge(data.student_id, "prayer_keeper")
-    
     return {
         "message": "تم إدخال ورقة المتابعة بنجاح",
         "sheet_id": sheet_id,
@@ -3319,27 +3304,24 @@ async def create_tracking_sheet_manual(data: TrackingSheetManualCreate, current_
 
 @api_router.post("/tracking-sheets")
 async def create_tracking_sheet(sheet_data: TrackingSheetCreate, current_user: dict = Depends(get_current_user)):
+    """قراءة ورقة من صورة. preview: تُرجع ما قرأته دون حفظ، ليراجعه المشرف أولًا."""
     ensure_role(current_user, "sheikh", "فقط المشرف يمكنه رفع ورقة المتابعة")
-    
-    # If image provided, analyze it using AI to count checkmarks
-    if sheet_data.image_base64:
-        analysis_result = await analyze_tracking_sheet(sheet_data.image_base64)
-        logger.info(f"تحليل صورة ورقة المتابعة: {analysis_result}")
-    else:
-        analysis_result = {
-            "prayers_count": 0,
-            "quran_sitting_days": 0,
-            "duha_prayers": 0,
-            "family_recitation": 0,
-            "study_hours": 0,
-            "witr_prayers_days": 0,
-            "sunnah_prayers": 0,
-            "night_prayer": 0,
-            "fasting": 0
-        }
-    
+    await _ensure_own_student(current_user, sheet_data.student_id)
+    if not sheet_data.image_base64:
+        raise HTTPException(status_code=400, detail="أرفق صورة الورقة")
+    week_start = _saturday_of(sheet_data.week_start)
+
+    analysis_result = await analyze_tracking_sheet(sheet_data.image_base64)
+    logger.info(f"تحليل صورة ورقة المتابعة: {analysis_result}")
+    if analysis_result.get("notes"):  # تعذّرت القراءة: لا نحفظ ورقة بأصفار ولا نُشعر الطالب
+        raise HTTPException(status_code=422, detail="لم نستطع قراءة الورقة من الصورة. سجّلها يدويًا")
+    if sheet_data.preview:
+        return {"analysis": analysis_result}
+
     # Calculate points using new system
-    points_breakdown = calculate_tracking_points(analysis_result)
+    saved = await db.tracking_sheets.find_one({"student_id": sheet_data.student_id, "week_start": week_start}, {"_id": 0, "data": 1})
+    analysis_result["custom_values"] = ((saved or {}).get("data") or {}).get("custom_values") or {}
+    points_breakdown = calculate_tracking_points(analysis_result, await _sheet_items(sheet_data.student_id, current_user["user_id"]))
     
     # Create sheet data with new fields
     sheet_data_obj = TrackingSheetData(
@@ -3352,49 +3334,23 @@ async def create_tracking_sheet(sheet_data: TrackingSheetCreate, current_user: d
         sunnah_prayers=analysis_result.get("sunnah_prayers", 0),
         night_prayer=analysis_result.get("night_prayer", 0),
         fasting=analysis_result.get("fasting", 0),
-        notes=analysis_result.get("notes", "")
+        notes=((saved or {}).get("data") or {}).get("notes"),
+        custom_values=points_breakdown.get("custom_points", {}),
     )
     
-    sheet = TrackingSheet(
-        student_id=sheet_data.student_id,
-        sheikh_id=current_user["user_id"],
-        week_start=sheet_data.week_start,
-        data=sheet_data_obj,
-        points_earned=points_breakdown["total_points"]
-    )
-    
-    sheet_dict = sheet.model_dump()
-    sheet_dict["created_at"] = sheet_dict["created_at"].isoformat()
-    
-    await db.tracking_sheets.insert_one(sheet_dict)
-    
+    sheet_id = await _save_sheikh_sheet(sheet_data.student_id, current_user["user_id"], week_start, sheet_data_obj, points_breakdown["total_points"])
+
     # Create notification for student
     await create_notification_internal(
         sheet_data.student_id,
         "ورقة متابعة جديدة",
-        f"تم رفع ورقة المتابعة للأسبوع {sheet_data.week_start} - حصلت على {points_breakdown['total_points']} نقطة",
+        f"تم رفع ورقة المتابعة للأسبوع {week_start} - حصلت على {points_breakdown['total_points']} نقطة",
         "info"
     )
     
-    # Award points
-    if points_breakdown["total_points"] > 0:
-        await add_points(
-            sheet_data.student_id,
-            points_breakdown["total_points"],
-            "tracking",
-            f"ورقة متابعة أسبوع {sheet_data.week_start}"
-        )
-    
-    # Check for badges
-    total_tracking = await db.tracking_sheets.find({"student_id": sheet_data.student_id}, {"_id": 0}).to_list(1000)
-    total_prayers = sum(t["data"].get("prayers_count", 0) for t in total_tracking)
-    
-    if total_prayers >= 100:
-        await award_badge(sheet_data.student_id, "prayer_keeper")
-    
     return {
         "message": "تم رفع ورقة المتابعة بنجاح",
-        "sheet_id": sheet.id,
+        "sheet_id": sheet_id,
         "analysis": analysis_result,
         "points_breakdown": points_breakdown
     }
@@ -3501,10 +3457,14 @@ async def create_tracking_item(data: TrackingItemCreate, current_user: dict = De
     return item
 
 @api_router.get("/tracking-items")
-async def list_tracking_items(sheikh_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
+async def list_tracking_items(sheikh_id: Optional[str] = None, student_id: Optional[str] = None,
+                              current_user: dict = Depends(get_current_user)):
     """بنود المتابعة — الكل يرى البنود العامة، بالإضافة إلى:
     المشرف بنوده، الطالب بنود مشرفه، المدير بنود المشرف المحدّد عبر sheikh_id
-    (وبدون sheikh_id يرى البنود العامة فقط)."""
+    (وبدون sheikh_id يرى البنود العامة فقط). student_id للمشرف: بنود ورقة هذا الطالب."""
+    if current_user["role"] == "sheikh" and student_id:
+        await _ensure_own_student(current_user, student_id)
+        return await _sheet_items(student_id, current_user["user_id"])
     if current_user["role"] == "sheikh":
         target = current_user["user_id"]
     elif current_user["role"] == "student":
@@ -3578,10 +3538,12 @@ async def create_tracking_sheet_student(data: StudentTrackingCreate, current_use
         if not is_within_submission_window:
             # الإعداد يحدّد: نستقبلها بدون نقاط، أو نرفضها أصلًا
             if not submission_settings.get("allow_late_submission", True):
+                names = {"saturday": "السبت", "sunday": "الأحد", "monday": "الاثنين", "tuesday": "الثلاثاء",
+                         "wednesday": "الأربعاء", "thursday": "الخميس", "friday": "الجمعة"}
                 raise HTTPException(
                     status_code=400,
-                    detail=f"التسليم مغلق حاليًا. الوقت المسموح من {submission_settings.get('submission_start_day_ar', '')} "
-                           f"{start_time_str} إلى {end_time_str}."
+                    detail=f"التسليم مغلق حاليًا. الوقت المسموح من {names.get(submission_settings.get('submission_start_day', 'friday'), '')} "
+                           f"{start_time_str} إلى {names.get(submission_settings.get('submission_end_day', 'saturday'), '')} {end_time_str}."
                 )
             submission_message = "تم حفظ الورقة بدون نقاط (خارج وقت التسليم)"
     
@@ -3663,10 +3625,6 @@ async def create_tracking_sheet_student(data: StudentTrackingCreate, current_use
     # إعادة احتساب النقاط من الخام (مصدر موثوق واحد، يمنع الازدواج بين المشرف والطالب)
     await recompute_student_points(current_user["user_id"])
 
-    # فحص ومنح شارة العابد
-    if actual_points > 0:
-        await check_worshipper_badge(current_user["user_id"], actual_points)
-
     return {
         "message": submission_message if submission_message else "تم حفظ ورقة المتابعة بنجاح",
         "sheet_id": sheet_id,
@@ -3678,6 +3636,7 @@ async def create_tracking_sheet_student(data: StudentTrackingCreate, current_use
 @api_router.get("/tracking-sheets")
 async def get_tracking_sheets(
     student_id: Optional[str] = None,
+    week_start: Optional[str] = None,
     current_user: dict = Depends(get_current_user)
 ):
     query = {}
@@ -3695,6 +3654,9 @@ async def get_tracking_sheets(
             query["student_id"] = {"$in": student_ids}
     elif student_id:
         query["student_id"] = student_id
+
+    if week_start:
+        query["week_start"] = week_start[:10]
 
     sheets = await db.tracking_sheets.find(query, {"_id": 0}).sort("week_start", -1).to_list(1000)
     return sheets
@@ -3736,6 +3698,7 @@ async def last_tracking_sheet_per_student(
         rows.append({
             "student_id": s["id"],
             "student_name": s.get("name") or "",
+            "group_id": s.get("group_id"),
             "group_name": group_names.get(s.get("group_id"), "بدون مجموعة"),
             "last_sheet": _summarize_last_sheet(by_student.get(s["id"], [])),
         })
@@ -3895,6 +3858,7 @@ class TrackingSheetUpdate(BaseModel):
     fasting: Optional[int] = None
     notes: Optional[str] = None
     daily: Optional[list] = None  # الجدول اليومي — يتقدّم على prayers_count / quran_sitting_days
+    custom_values: Optional[dict] = None  # بنود المشرف: {item_id: value}
 
 @api_router.put("/tracking-sheets/{sheet_id}")
 async def update_tracking_sheet(sheet_id: str, data: TrackingSheetUpdate, current_user: dict = Depends(get_current_user)):
@@ -3907,10 +3871,8 @@ async def update_tracking_sheet(sheet_id: str, data: TrackingSheetUpdate, curren
         raise HTTPException(status_code=404, detail="ورقة المتابعة غير موجودة")
     
     # Verify sheikh owns this sheet (or shares the student's group)
-    if sheet.get("sheikh_id") and sheet.get("sheikh_id") != current_user["user_id"]:
-        stu = await db.users.find_one({"id": sheet.get("student_id")}, {"_id": 0, "group_id": 1})
-        if not stu or stu.get("group_id") not in await _sheikh_group_ids(current_user["user_id"]):
-            raise HTTPException(status_code=403, detail="لا يمكنك تعديل ورقة متابعة لمشرف آخر")
+    if sheet.get("sheikh_id") != current_user["user_id"]:
+        await _ensure_own_student(current_user, sheet.get("student_id"))
     
     # Get old points
     old_points = sheet.get("points_earned", 0)
@@ -3945,9 +3907,9 @@ async def update_tracking_sheet(sheet_id: str, data: TrackingSheetUpdate, curren
     apply_daily(sheet_data, data.daily)
 
     # Calculate new points (with the student's custom items so they're not dropped)
-    edit_student_id = sheet.get("student_id")
-    edit_sheikh_id = await get_sheikh_id_for_student(edit_student_id) if edit_student_id else None
-    edit_custom_items = await get_tracking_items_for_sheikh(edit_sheikh_id)
+    if data.custom_values is not None:
+        sheet_data["custom_values"] = {**(sheet_data.get("custom_values") or {}), **data.custom_values}
+    edit_custom_items = await _sheet_items(sheet.get("student_id"), current_user["user_id"])
     points_breakdown = calculate_tracking_points(sheet_data, edit_custom_items)
     sheet_data["custom_values"] = points_breakdown.get("custom_points", sheet_data.get("custom_values", {}))
     new_points = points_breakdown["total_points"]
@@ -3958,7 +3920,9 @@ async def update_tracking_sheet(sheet_id: str, data: TrackingSheetUpdate, curren
         {"$set": {
             "data": sheet_data,
             "points_earned": new_points,
-            "sheikh_id": current_user["user_id"]  # Update sheikh_id if empty
+            "sheikh_id": current_user["user_id"],  # Update sheikh_id if empty
+            "updated_by_sheikh": True,
+            "submitted_outside_window": False,  # اعتمدها المشرف فحُسبت نقاطها
         }}
     )
     
@@ -4268,11 +4232,6 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
             description
         )
     
-    # Check if first recitation
-    recitation_count = await db.recitations.count_documents({"student_id": recitation_data.student_id})
-    if recitation_count == 1:
-        await award_badge(recitation_data.student_id, "first_recitation")
-    
     return {"message": "تم تسجيل التسميع بنجاح", "recitation_id": recitation.id, "points_earned": points,
             "new_pages": new_pages, "review_pages": review_pages, "juz_completed": juz_completed}
 
@@ -4579,18 +4538,6 @@ async def mark_attendance(attendance_data: AttendanceCreate, current_user: dict 
             "attendance",
             f"حضور يوم {attendance_data.date}"
         )
-        
-        # Check if first attendance
-        attendance_count = await db.attendance.count_documents({
-            "student_id": attendance_data.student_id,
-            "status": "present"
-        })
-        if attendance_count == 1:
-            await award_badge(attendance_data.student_id, "first_attendance")
-        elif attendance_count >= 7:
-            await award_badge(attendance_data.student_id, "week_streak")
-        elif attendance_count >= 30:
-            await award_badge(attendance_data.student_id, "month_streak")
     
     # ========== إنذار تلقائي عند تجاوز 3 أيام غياب بدون عذر ==========
     elif attendance_data.status == "absent" and not attendance_data.excuse_reason:
@@ -5268,10 +5215,16 @@ async def delete_announcement(ann_id: str, current_user: dict = Depends(get_curr
 # notifications: إظهار الإشعارات لكل دور، ولكل فئة (النظام / الإعلانات / المحادثة).
 NOTIFICATION_CATEGORIES = ("system", "announcement", "chat")
 UI_ROLES = ("sheikh", "student")
+# features: أقسام مطفأة حتى يشغّلها المدير — لا تظهر للمشرف ولا للطالب، وتبقى صفحاتها عند المدير.
+# student_rank: ترتيب الطالب في مجموعته داخل «نقاطي».
+UI_FEATURES = ("homework", "exams", "fees", "student_rank")
+# إشعارات القسم المطفأ محفوظة، وتظهر عند تشغيله (تبدأ عناوينها بهذه الكلمات)
+FEATURE_NOTIFICATIONS = {"homework": ("واجب جديد",), "exams": ("نتيجة ",), "fees": ("رسوم مالية جديدة",)}
 
 
 def _default_ui_settings() -> dict:
     return {
+        "features": {f: False for f in UI_FEATURES},
         "hidden_nav": {r: [] for r in UI_ROLES},
         "notifications": {r: {"enabled": True, **{c: True for c in NOTIFICATION_CATEGORIES}} for r in UI_ROLES},
     }
@@ -5280,6 +5233,8 @@ def _default_ui_settings() -> dict:
 async def get_ui_settings() -> dict:
     doc = await db.settings.find_one({"key": "ui_settings"}, {"_id": 0}) or {}
     out = _default_ui_settings()
+    for f in UI_FEATURES:
+        out["features"][f] = bool((doc.get("features") or {}).get(f, False))
     for r in UI_ROLES:
         hidden = (doc.get("hidden_nav") or {}).get(r)
         if isinstance(hidden, list):
@@ -5294,6 +5249,7 @@ async def get_ui_settings() -> dict:
 class UiSettingsUpdate(BaseModel):
     hidden_nav: Optional[Dict[str, List[str]]] = None
     notifications: Optional[Dict[str, Dict[str, bool]]] = None
+    features: Optional[Dict[str, bool]] = None
 
 
 @api_router.get("/ui-settings")
@@ -5314,6 +5270,9 @@ async def update_ui_settings(data: UiSettingsUpdate, current_user: dict = Depend
             for k, v in (data.notifications.get(r) or {}).items():
                 if k in ("enabled", *NOTIFICATION_CATEGORIES):
                     current["notifications"][r][k] = bool(v)
+    for f, on in (data.features or {}).items():
+        if f in UI_FEATURES:
+            current["features"][f] = bool(on)
     await db.settings.update_one({"key": "ui_settings"}, {"$set": current}, upsert=True)
     await log_admin_action(current_user, "ui_settings", details="تعديل إعدادات العرض والإشعارات")
     return {"message": "تم حفظ إعدادات العرض", "settings": current}
@@ -5334,7 +5293,8 @@ def _notification_category(n: dict) -> str:
 @api_router.get("/notifications")
 async def get_notifications(current_user: dict = Depends(get_current_user)):
     role = current_user["role"]
-    prefs = (await get_ui_settings())["notifications"].get(role) if role in UI_ROLES else None
+    ui = await get_ui_settings() if role in UI_ROLES else None
+    prefs = ui["notifications"][role] if ui else None
     if prefs and not prefs["enabled"]:
         return []
     notifications = await db.notifications.find(
@@ -5342,7 +5302,10 @@ async def get_notifications(current_user: dict = Depends(get_current_user)):
         {"_id": 0}
     ).sort("created_at", -1).to_list(200 if prefs else 50)
     if prefs:
-        notifications = [n for n in notifications if prefs.get(_notification_category(n), True)][:50]
+        off = tuple(t for f, titles in FEATURE_NOTIFICATIONS.items() if not ui["features"][f] for t in titles)
+        notifications = [n for n in notifications if prefs.get(_notification_category(n), True)
+                         and not (n.get("title") or "").startswith(off)
+                         and "شارة" not in (n.get("title") or "")][:50]  # إشعارات الشارات القديمة
     return notifications
 
 @api_router.put("/notifications/{notification_id}/read")
@@ -5444,6 +5407,8 @@ async def get_group_rankings(
 ):
     """Get rankings for current student within their group only"""
     ensure_role(current_user, "student", "هذا الترتيب للطلاب فقط")
+    if not (await get_ui_settings())["features"]["student_rank"]:
+        return {"scores": [], "my_rank": None, "total_in_group": 0}
     
     # Get current student's group
     student = await db.users.find_one({"id": current_user["user_id"]}, {"_id": 0})
@@ -5579,34 +5544,9 @@ async def get_student_statistics(student_id: str, current_user: dict = Depends(g
     total_review_pages = sum(r.get("review_pages", 0) or 0 for r in recitations)
     total_recitation_points = sum(r.get("points_earned", 0) for r in recitations)
     
-    # حساب أيام التسميع الفريدة (يُحسب يوم واحد فقط حتى لو سمع أكثر من مرة)
-    recitation_days = set()
-    passed_days = set()
-    did_not_recite_days = set()
-    
-    for r in recitations:
-        created_at = r.get("created_at", "")
-        if created_at:
-            day = created_at[:10] if isinstance(created_at, str) else created_at.strftime("%Y-%m-%d")
-            
-            if r.get("did_not_recite"):
-                # يوم "لم يسمّع"
-                did_not_recite_days.add(day)
-            else:
-                # يوم تسميع فعلي
-                recitation_days.add(day)
-                if r.get("passed_minimum") or r.get("passed_review_minimum"):
-                    passed_days.add(day)
-    
-    # عدد أيام التسميع الفعلي (بدون "لم يسمّع")
-    recitation_days_count = len(recitation_days)
-    # عدد أيام "لم يسمّع"
-    did_not_recite_days_count = len(did_not_recite_days)
-    # إجمالي الأيام (للحساب)
+    recitation_days_count, did_not_recite_days_count, passed_days_count = _recitation_days(recitations)
     total_days_count = recitation_days_count + did_not_recite_days_count
-    # عدد أيام الاجتياز
-    passed_days_count = len(passed_days)
-    
+
     # نسبة التسميع = أيام التسميع الفعلي / إجمالي الأيام (تسميع + لم يسمّع)
     recitation_rate = round((recitation_days_count / max(total_days_count, 1)) * 100, 1)
     
@@ -5908,23 +5848,19 @@ async def get_student_profile(student_id: str, current_user: dict = Depends(get_
     # Get points
     points_data = await db.student_points.find_one({"student_id": student_id}, {"_id": 0})
     if not points_data:
-        points_data = {"total_points": 0, "level": 1, "badges": []}
+        points_data = {"total_points": 0, "level": 1}
     
-    # Get badge details
-    badge_details = [b for b in BADGES if b["id"] in points_data.get("badges", [])]
-    points_data["badge_details"] = badge_details
-    
-    # Get attendance records (last 30 days)
+    # السجل كله (كان آخر 100 فقط، فتختلف النسبة هنا عن صفحة الطالب نفسه)
     attendance = await db.attendance.find(
         {"student_id": student_id},
         {"_id": 0}
-    ).sort("date", -1).to_list(100)
+    ).sort("date", -1).to_list(2000)
     
     # Get recitation records
     recitations = await db.recitations.find(
         {"student_id": student_id},
         {"_id": 0}
-    ).sort("created_at", -1).to_list(100)
+    ).sort("created_at", -1).to_list(5000)
     
     # Get tracking sheets
     tracking_sheets = await db.tracking_sheets.find(
@@ -5951,8 +5887,13 @@ async def get_student_profile(student_id: str, current_user: dict = Depends(get_
     total_review_pages = sum(r.get("review_pages", 0) or 0 for r in recitations if r.get("review_type") == "pages")
     total_review_juz = sum(len(r.get("review_juz", []) or []) for r in recitations if r.get("review_type") == "juz")
     
+    # المشرف يفتح صفحة طالب ليس من مجموعاته (من الترتيب مثلًا): لا يسجّل له
+    is_mine = current_user["role"] != "sheikh" or (
+        bool(student.get("group_id")) and student["group_id"] in await _sheikh_group_ids(current_user["user_id"]))
+
     return {
         "student": student,
+        "is_mine": is_mine,
         "group": group,
         "points": points_data,
         "attendance_summary": {
@@ -6122,22 +6063,29 @@ class BulkNotifyRequest(BaseModel):
 
 @api_router.post("/admin/bulk/activate")
 async def bulk_activate(data: BulkIdsRequest, current_user: dict = Depends(get_current_user)):
-    """N4 — اعتماد/تفعيل عدة حسابات معلّقة دفعةً واحدة."""
+    """N4 — اعتماد/تفعيل حسابات معلّقة بلا رمز (حساب أو أكثر). المفعّل من قبل لا يُمس."""
     ensure_role(current_user, "admin", "غير مصرح لك")
+    pending = await db.users.find(
+        {"id": {"$in": data.user_ids}, "is_activated": False}, {"_id": 0, "id": 1, "name": 1, "role": 1}
+    ).to_list(10000)
+    if not pending:
+        raise HTTPException(status_code=404, detail="الطلب غير موجود، أو فُعّل الحساب من قبل")
+    # المدير المساعد لا يفعّل حساب مدير (منع تصعيد الصلاحيات)
+    if any(u.get("role") == "admin" for u in pending) and await is_assistant_admin(current_user):
+        raise HTTPException(status_code=403, detail=OWNER_ONLY_DETAIL)
+
     result = await db.users.update_many(
-        {"id": {"$in": data.user_ids}},
+        {"id": {"$in": [u["id"] for u in pending]}, "is_activated": False},
         {"$set": {"is_activated": True, "is_active": True, "activation_code": None}},
     )
-    for uid in data.user_ids:
-        await create_notification_internal(uid, "تم تفعيل حسابك", "تم اعتماد حسابك من الإدارة. يمكنك استخدام النظام الآن.", "success")
-
-    # توليد رسوم السنة للطلاب الذين تم اعتمادهم للتو
-    activated_students = await db.users.find(
-        {"id": {"$in": data.user_ids}, "role": "student"}, {"_id": 0, "id": 1}
-    ).to_list(10000)
     fees_created = 0
-    for s in activated_students:
-        fees_created += await auto_generate_fees_for_new_student(s["id"], current_user["user_id"])
+    for u in pending:
+        await create_notification_internal(u["id"], "تم تفعيل حسابك", "تم اعتماد حسابك من الإدارة. يمكنك استخدام النظام الآن.", "success")
+        # رسوم السنة لمن اعتُمد للتو (حسب إعدادات الرسوم)
+        if u.get("role") == "student":
+            fees_created += await auto_generate_fees_for_new_student(u["id"], current_user["user_id"])
+        await log_admin_action(current_user, "account_activate", u.get("role"), u["id"], u.get("name"),
+                               "تفعيل حساب من طلبات التسجيل")
 
     return {"message": f"تم تفعيل {result.modified_count} حساب", "count": result.modified_count,
             "fees_created": fees_created}
@@ -7050,24 +6998,7 @@ async def delete_warning(warning_id: str, current_user: dict = Depends(get_curre
 async def root():
     return {"message": "مرحباً بكم في مركز الفاروق القرآني"}
 
-# ============== POINTS & BADGES SYSTEM ==============
-
-# Define available badges
-BADGES = [
-    {"id": "first_attendance", "name": "أول حضور", "description": "حضرت أول حلقة", "icon": "🌟", "points_required": 0, "category": "attendance"},
-    {"id": "week_streak", "name": "أسبوع متواصل", "description": "حضرت أسبوع كامل", "icon": "🔥", "points_required": 70, "category": "attendance"},
-    {"id": "month_streak", "name": "شهر متواصل", "description": "حضرت شهر كامل", "icon": "💎", "points_required": 300, "category": "attendance"},
-    {"id": "first_recitation", "name": "أول تسميع", "description": "أتممت أول تسميع", "icon": "📖", "points_required": 0, "category": "recitation"},
-    {"id": "excellent_reciter", "name": "متميز في التسميع", "description": "حصلت على 10/10 في التسميع", "icon": "⭐", "points_required": 100, "category": "recitation"},
-    {"id": "quran_lover", "name": "محب القرآن", "description": "جلست 1000 دقيقة مع القرآن", "icon": "❤️", "points_required": 500, "category": "tracking"},
-    {"id": "prayer_keeper", "name": "محافظ على الصلاة", "description": "أديت 100 صلاة", "icon": "🕌", "points_required": 200, "category": "tracking"},
-    {"id": "gold_winner", "name": "فائز ذهبي", "description": "حصلت على المركز الأول", "icon": "🥇", "points_required": 0, "category": "special"},
-    {"id": "silver_winner", "name": "فائز فضي", "description": "حصلت على المركز الثاني", "icon": "🥈", "points_required": 0, "category": "special"},
-    {"id": "bronze_winner", "name": "فائز برونزي", "description": "حصلت على المركز الثالث", "icon": "🥉", "points_required": 0, "category": "special"},
-    {"id": "100_points", "name": "100 نقطة", "description": "وصلت إلى 100 نقطة", "icon": "💯", "points_required": 100, "category": "special"},
-    {"id": "500_points", "name": "500 نقطة", "description": "وصلت إلى 500 نقطة", "icon": "🏆", "points_required": 500, "category": "special"},
-    {"id": "1000_points", "name": "1000 نقطة", "description": "وصلت إلى 1000 نقطة", "icon": "👑", "points_required": 1000, "category": "special"},
-]
+# ============== POINTS SYSTEM ==============
 
 def calculate_level(total_points: int) -> int:
     """Calculate level based on total points"""
@@ -7093,7 +7024,7 @@ def calculate_level(total_points: int) -> int:
         return 10
 
 async def add_points(student_id: str, points: int, category: str, description: str):
-    """Add points to a student and check for new badges"""
+    """Add points to a student"""
     # Get or create student points record
     student_points = await db.student_points.find_one({"student_id": student_id}, {"_id": 0})
     
@@ -7105,7 +7036,6 @@ async def add_points(student_id: str, points: int, category: str, description: s
             "attendance_points": 0,
             "recitation_points": 0,
             "tracking_points": 0,
-            "badges": [],
             "level": 1,
             "updated_at": datetime.now(timezone.utc).isoformat()
         }
@@ -7142,9 +7072,6 @@ async def add_points(student_id: str, points: int, category: str, description: s
     }
     await db.points_transactions.insert_one(transaction)
     
-    # Check for new badges
-    new_badges = await check_and_award_badges(student_id, update_dict["total_points"])
-    
     # Notify if level up
     if new_level > student_points.get("level", 1):
         await create_notification_internal(
@@ -7154,7 +7081,7 @@ async def add_points(student_id: str, points: int, category: str, description: s
             "success"
         )
     
-    return {"points_added": points, "total_points": update_dict["total_points"], "level": new_level, "new_badges": new_badges}
+    return {"points_added": points, "total_points": update_dict["total_points"], "level": new_level}
 
 
 async def sum_manual_adjustments(student_id: str) -> dict:
@@ -7218,7 +7145,7 @@ async def recompute_student_points(student_id: str) -> dict:
             "available_points": available,
             "level": calculate_level(total),
             "updated_at": datetime.now(timezone.utc).isoformat(),
-        }, "$setOnInsert": {"id": str(uuid.uuid4()), "badges": []}},
+        }, "$setOnInsert": {"id": str(uuid.uuid4())}},
         upsert=True,
     )
     return {"student_id": student_id, "total_points": total,
@@ -7554,8 +7481,8 @@ async def points_ledger(student_id: str, source: Optional[str] = None,
         "source_labels": LEDGER_SOURCE_LABELS,
         "totals": {
             "total_points": points_doc.get("total_points", 0) or 0,
-            "available_points": points_doc.get("available_points",
-                                               points_doc.get("total_points", 0) or 0),
+            # يُحسب هنا: الحقل المخزَّن لا يتحدّث مع نقاط التميز
+            "available_points": max(0, (points_doc.get("total_points", 0) or 0) - (points_doc.get("frozen_points", 0) or 0)),
             "frozen_points": points_doc.get("frozen_points", 0) or 0,
             "manual_points": points_doc.get("manual_points", 0) or 0,
             "level": points_doc.get("level", 1),
@@ -7610,7 +7537,7 @@ async def points_overview(group_id: Optional[str] = None, current_user: dict = D
             "group_name": group_names.get(s.get("group_id"), "بدون مجموعة"),
             "total_points": total,
             "frozen_points": frozen,
-            "available_points": p.get("available_points", max(0, total - frozen)),
+            "available_points": max(0, total - frozen),
             "manual_points": p.get("manual_points", 0) or 0,
             "attendance_points": p.get("attendance_points", 0) or 0,
             "recitation_points": p.get("recitation_points", 0) or 0,
@@ -7638,72 +7565,9 @@ async def recompute_all_points(current_user: dict = Depends(get_current_user)):
     return {"message": f"تمت إعادة احتساب نقاط {len(students)} طالب", "students": len(students), "grand_total": total}
 
 
-async def check_and_award_badges(student_id: str, total_points: int) -> list:
-    """Check and award badges based on points and achievements"""
-    student_points = await db.student_points.find_one({"student_id": student_id}, {"_id": 0})
-    current_badges = student_points.get("badges", [])
-    new_badges = []
-    
-    # Check points-based badges
-    for badge in BADGES:
-        if badge["id"] not in current_badges and badge["points_required"] > 0:
-            if total_points >= badge["points_required"]:
-                current_badges.append(badge["id"])
-                new_badges.append(badge)
-                await create_notification_internal(
-                    student_id,
-                    f"شارة جديدة! {badge['icon']}",
-                    f"حصلت على شارة: {badge['name']}",
-                    "success"
-                )
-    
-    if new_badges:
-        await db.student_points.update_one(
-            {"student_id": student_id},
-            {"$set": {"badges": current_badges}}
-        )
-    
-    return new_badges
-
-async def award_badge(student_id: str, badge_id: str):
-    """Award a specific badge to a student"""
-    student_points = await db.student_points.find_one({"student_id": student_id}, {"_id": 0})
-    
-    if not student_points:
-        student_points = {
-            "id": str(uuid.uuid4()),
-            "student_id": student_id,
-            "total_points": 0,
-            "attendance_points": 0,
-            "recitation_points": 0,
-            "tracking_points": 0,
-            "badges": [],
-            "level": 1,
-            "updated_at": datetime.now(timezone.utc).isoformat()
-        }
-        await db.student_points.insert_one(student_points)
-    
-    current_badges = student_points.get("badges", [])
-    
-    if badge_id not in current_badges:
-        current_badges.append(badge_id)
-        await db.student_points.update_one(
-            {"student_id": student_id},
-            {"$set": {"badges": current_badges}}
-        )
-        
-        badge = next((b for b in BADGES if b["id"] == badge_id), None)
-        if badge:
-            await create_notification_internal(
-                student_id,
-                f"شارة جديدة! {badge['icon']}",
-                f"حصلت على شارة: {badge['name']}",
-                "success"
-            )
-
 @api_router.get("/points/my-points")
 async def get_my_points(current_user: dict = Depends(get_current_user)):
-    """Get current user's points and badges"""
+    """Get current user's points"""
     student_points = await db.student_points.find_one(
         {"student_id": current_user["user_id"]}, 
         {"_id": 0}
@@ -7715,7 +7579,6 @@ async def get_my_points(current_user: dict = Depends(get_current_user)):
             "attendance_points": 0,
             "recitation_points": 0,
             "tracking_points": 0,
-            "badges": [],
             "level": 1
         }
     else:
@@ -7725,12 +7588,9 @@ async def get_my_points(current_user: dict = Depends(get_current_user)):
           student_points.setdefault("tracking_points", 0)
           student_points.setdefault("interaction_points", 0)
           student_points.setdefault("admin_bonus_points", 0)
-    # Get badge details
-    badge_details = [b for b in BADGES if b["id"] in student_points.get("badges", [])]
     
     return {
         **student_points,
-        "badge_details": badge_details,
         "next_level_points": get_next_level_points(student_points.get("level", 1))
     }
 
@@ -7756,16 +7616,10 @@ async def get_student_points(student_id: str, current_user: dict = Depends(get_c
             "attendance_points": 0,
             "recitation_points": 0,
             "tracking_points": 0,
-            "badges": [],
             "level": 1
         }
     
-    badge_details = [b for b in BADGES if b["id"] in student_points.get("badges", [])]
-    
-    return {
-        **student_points,
-        "badge_details": badge_details
-    }
+    return student_points
 
 @api_router.get("/points/transactions")
 async def get_my_transactions(current_user: dict = Depends(get_current_user)):
@@ -7790,11 +7644,6 @@ async def get_points_leaderboard(current_user: dict = Depends(get_current_user))
         entry["student_name"] = student["name"] if student else "غير معروف"
     
     return leaderboard
-
-@api_router.get("/badges/all")
-async def get_all_badges(current_user: dict = Depends(get_current_user)):
-    """Get all available badges"""
-    return BADGES
 
 @api_router.post("/points/award-bonus")
 async def award_bonus_points(
@@ -7845,7 +7694,7 @@ async def get_all_curriculum(current_user: dict = Depends(get_current_user)):
     """Get all curriculum (Admin, Sheikh)"""
     ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
     
-    curricula = await db.curriculum.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    curricula = await db.curriculum.find({}, {"_id": 0, "pdf_url": 0}).sort("created_at", -1).to_list(50)  # الملف نفسه مع التفاصيل
     
     # Get entries count for each curriculum
     for c in curricula:
@@ -7855,11 +7704,11 @@ async def get_all_curriculum(current_user: dict = Depends(get_current_user)):
     return curricula
 
 @api_router.get("/curriculum/{curriculum_id}")
-async def get_curriculum(curriculum_id: str, current_user: dict = Depends(get_current_user)):
-    """Get curriculum with entries"""
+async def get_curriculum(curriculum_id: str, file: bool = True, current_user: dict = Depends(get_current_user)):
+    """Get curriculum with entries (file=false: بلا محتوى ملف PDF)"""
     ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
     
-    curriculum = await db.curriculum.find_one({"id": curriculum_id}, {"_id": 0})
+    curriculum = await db.curriculum.find_one({"id": curriculum_id}, {"_id": 0} if file else {"_id": 0, "pdf_url": 0})
     if not curriculum:
         raise HTTPException(status_code=404, detail="المنهج غير موجود")
     
@@ -7991,6 +7840,7 @@ async def create_schedule(data: ScheduleCreate, current_user: dict = Depends(get
         end_date=data.end_date,
         lesson_days=data.lesson_days or [],
         term_id=active_term_id,
+        is_active=not await db.schedules.find_one({"is_active": True}),  # جدول واحد مفعّل: الجديد يُفعّله المدير حين يريد
         created_by=current_user["user_id"]
     )
 
@@ -8009,8 +7859,12 @@ async def get_all_schedules(current_user: dict = Depends(get_current_user)):
     
     schedules = await db.schedules.find({}, {"_id": 0}).sort("created_at", -1).to_list(50)
     
+    # المفعّل هو ما يعتمده الخادم في أيام الدوام (قد يكون في القاعدة القديمة أكثر من جدول مفعّل)
+    active = await db.schedules.find_one({"is_active": True}, {"_id": 0, "id": 1})
+    
     # Get slots count for each schedule
     for s in schedules:
+        s["is_active"] = bool(active) and s["id"] == active["id"]
         slots_count = await db.schedule_slots.count_documents({"schedule_id": s["id"]})
         s["slots_count"] = slots_count
     
@@ -8029,7 +7883,7 @@ async def get_active_schedule(current_user: dict = Depends(get_current_user)):
     slots = await db.schedule_slots.find(
         {"schedule_id": schedule["id"]},
         {"_id": 0}
-    ).to_list(200)
+    ).to_list(2000)
 
     schedule["slots"] = slots
     return schedule
@@ -8062,7 +7916,7 @@ async def get_schedule(schedule_id: str, current_user: dict = Depends(get_curren
     slots = await db.schedule_slots.find(
         {"schedule_id": schedule_id},
         {"_id": 0}
-    ).to_list(200)
+    ).to_list(2000)
     
     schedule["slots"] = slots
     return schedule
@@ -8163,8 +8017,15 @@ async def grant_active_student_bonus(data: ActiveStudentBonus, current_user: dic
     }
     await db.active_bonuses.insert_one(bonus_record)
     
-    # Add points
-    await add_points(data.student_id, 10, "active_bonus", data.reason)
+    # تُسجَّل كحركة نقاط: كانت تُضاف للمجموع فقط، فتضيع عند أول إعادة احتساب ولا تظهر في السجل
+    await db.points_adjustments.insert_one({
+        "id": str(uuid.uuid4()), "student_id": data.student_id, "student_name": student.get("name", ""),
+        "type": "bonus", "points": 10, "reason": data.reason or "طالب متفاعل",
+        "created_by": current_user["user_id"], "created_by_name": current_user.get("name", ""),
+        "created_by_role": current_user["role"], "created_at": datetime.now(timezone.utc).isoformat(),
+        "active": None, "released_at": None, "released_by": None,
+    })
+    await recompute_student_points(data.student_id)
     
     # Notify student
     await create_notification_internal(
@@ -9367,16 +9228,17 @@ async def export_fees_excel(year: Optional[int] = None, current_user: dict = Dep
         headers={"Content-Disposition": f"attachment; filename={filename}"}
     )
 
-# ============== BADGES & INTERACTION SYSTEM ==============
+# ============== نقاط التفاعل ونقاط التميّز ==============
+# (المسار ‎/badges‎ باقٍ من التسمية القديمة لأن نسخ التطبيق المثبّتة تستخدمه)
 
 class InteractionGrantCreate(BaseModel):
     student_id: str
     notes: Optional[str] = None
 
 @api_router.post("/badges/interaction")
-async def grant_interaction_badge(data: InteractionGrantCreate, current_user: dict = Depends(get_current_user)):
-    """منح شارة المتفاعل ونقاط التفاعل - للمشرف فقط"""
-    ensure_role(current_user, "sheikh", "فقط المشرف يمكنه منح شارة التفاعل")
+async def grant_interaction_points(data: InteractionGrantCreate, current_user: dict = Depends(get_current_user)):
+    """منح نقاط التفاعل - للمشرف فقط"""
+    ensure_role(current_user, "sheikh", "فقط المشرف يمكنه منح نقاط التفاعل")
     
     week_start = get_current_week_start()
     
@@ -9425,9 +9287,6 @@ async def grant_interaction_badge(data: InteractionGrantCreate, current_user: di
     
     await db.interaction_grants.insert_one(interaction)
     
-    # منح الشارة
-    await grant_badge_to_student(data.student_id, "interactive", current_user["user_id"])
-    
     # منح النقاط (مع الحد الأقصى 1000)
     student_points = await db.student_points.find_one({"student_id": data.student_id})
     current_total = student_points.get("total_points", 0) if student_points else 0
@@ -9444,12 +9303,12 @@ async def grant_interaction_badge(data: InteractionGrantCreate, current_user: di
     # إشعار الطالب
     await create_notification_internal(
         data.student_id,
-        "🌟 شارة المتفاعل",
-        f"حصلت على شارة المتفاعل و{points_to_add} نقطة من المشرف!",
+        "🌟 نقاط تفاعل",
+        f"منحك المشرف {points_to_add} نقاط لتفاعلك في الدرس",
         "success"
     )
     
-    return {"message": "تم منح شارة التفاعل بنجاح", "points_added": points_to_add}
+    return {"message": "تم منح نقاط التفاعل بنجاح", "points_added": points_to_add}
 
 class AdminBonusCreate(BaseModel):
     student_id: str
@@ -9548,32 +9407,6 @@ async def grant_admin_bonus(data: AdminBonusCreate, current_user: dict = Depends
     )
 
     return {"message": "تم منح نقاط التميز بنجاح", "points_added": points_to_add}
-
-@api_router.get("/badges/student/{student_id}")
-async def get_student_badges(student_id: str, current_user: dict = Depends(get_current_user)):
-    """الحصول على شارات الطالب للأسبوع الحالي"""
-    week_start = get_current_week_start()
-    
-    badges = await db.weekly_badges.find({
-        "student_id": student_id,
-        "week_start": week_start
-    }, {"_id": 0}).to_list(10)
-    
-    # الحصول على إجمالي عدد الشارات
-    student_points = await db.student_points.find_one({"student_id": student_id})
-    total_badges_count = student_points.get("badges_count", 0) if student_points else 0
-    
-    return {
-        "current_week_badges": badges,
-        "total_badges_count": total_badges_count,
-        "week_start": week_start
-    }
-
-@api_router.get("/badges/available")
-async def get_available_badges():
-    """الحصول على قائمة الشارات المتاحة"""
-    from models import WEEKLY_BADGES
-    return list(WEEKLY_BADGES.values())
 
 # ============== HOMEWORK/ASSIGNMENTS ==============
 
@@ -10926,140 +10759,6 @@ async def set_viewing_term(term_id: str, current_user: dict = Depends(get_curren
         "term_id": term_id
     }
 
-# ============== BADGE MANAGEMENT ROUTES ==============
-
-@api_router.post("/badges/types")
-async def create_badge_type(data: BadgeTypeCreate, current_user: dict = Depends(get_current_user)):
-    """إنشاء نوع شارة جديد - المدير فقط"""
-    ensure_role(current_user, "admin", "فقط المدير يمكنه إنشاء أنواع الشارات")
-    
-    # التحقق من عدم وجود شارة بنفس المعرف
-    existing = await db.badge_types.find_one({"id": data.id})
-    if existing:
-        raise HTTPException(status_code=400, detail="يوجد نوع شارة بهذا المعرف")
-    
-    badge_dict = data.model_dump()
-    badge_dict["created_by"] = current_user["user_id"]
-    badge_dict["created_at"] = datetime.now(timezone.utc).isoformat()
-    
-    await db.badge_types.insert_one(badge_dict)
-    
-    return {"message": f"تم إنشاء نوع الشارة: {data.name}"}
-
-@api_router.get("/badges/types")
-async def get_badge_types(current_user: dict = Depends(get_current_user)):
-    """جلب جميع أنواع الشارات"""
-    badge_types = await db.badge_types.find({}, {"_id": 0}).to_list(1000)
-    # إضافة الشارات الأسبوعية الافتراضية
-    weekly_badges = [
-        {"id": k, "name": v["name"], "description": v["description"], "icon": v["icon"], "category": v["category"]}
-        for k, v in WEEKLY_BADGES.items()
-    ]
-    return badge_types + weekly_badges
-
-@api_router.post("/badges/assign")
-async def assign_badge(data: BadgeAssign, current_user: dict = Depends(get_current_user)):
-    """تعيين شارة لطالب - المشرف فقط"""
-    ensure_role(current_user, "sheikh", "فقط المشرف يمكنه تعيين الشارات للطلاب")
-    
-    # التحقق من وجود الطالب
-    student = await db.users.find_one({"id": data.student_id, "role": "student"})
-    if not student:
-        raise HTTPException(status_code=404, detail="الطالب غير موجود")
-    
-    # التحقق من أن الشارة موجودة
-    badge_info = WEEKLY_BADGES.get(data.badge_id)
-    if not badge_info:
-        badge_info = await db.badge_types.find_one({"id": data.badge_id}, {"_id": 0})
-    
-    if not badge_info:
-        raise HTTPException(status_code=404, detail="الشارة غير موجودة")
-    
-    # الحصول على بداية الأسبوع الحالي
-    today = datetime.now(timezone.utc)
-    week_start = (today - timedelta(days=today.weekday())).strftime("%Y-%m-%d")
-    
-    # التحقق من عدم وجود نفس الشارة للطالب في هذا الأسبوع
-    existing = await db.weekly_badges.find_one({
-        "student_id": data.student_id,
-        "badge_id": data.badge_id,
-        "week_start": week_start
-    })
-    
-    if existing:
-        raise HTTPException(status_code=400, detail="الطالب حاصل على هذه الشارة هذا الأسبوع")
-    
-    # إنشاء سجل الشارة
-    badge_record = WeeklyBadge(
-        student_id=data.student_id,
-        badge_id=data.badge_id,
-        badge_name=badge_info.get("name", badge_info["name"]) if isinstance(badge_info, dict) else badge_info.name,
-        badge_icon=badge_info.get("icon", "🏅") if isinstance(badge_info, dict) else badge_info.icon,
-        week_start=week_start,
-        granted_by=current_user["user_id"]
-    )
-    
-    badge_dict = badge_record.model_dump()
-    badge_dict["granted_at"] = badge_dict["granted_at"].isoformat()
-    
-    await db.weekly_badges.insert_one(badge_dict)
-    
-    # تحديث شارات الطالب
-    await db.student_points.update_one(
-        {"student_id": data.student_id},
-        {
-            "$addToSet": {"weekly_badges": data.badge_id},
-            "$inc": {"badges_count": 1}
-        },
-        upsert=True
-    )
-    
-    # إشعار الطالب
-    badge_name = badge_info.get("name", "") if isinstance(badge_info, dict) else badge_info.name
-    await create_notification_internal(
-        data.student_id,
-        "شارة جديدة 🎖️",
-        f"تهانينا! حصلت على شارة: {badge_name}",
-        "success"
-    )
-    
-    return {"message": f"تم تعيين شارة {badge_name} للطالب"}
-
-@api_router.delete("/badges/remove")
-async def remove_badge(data: BadgeRemove, current_user: dict = Depends(get_current_user)):
-    """إزالة شارة من طالب - المشرف فقط"""
-    ensure_role(current_user, "sheikh", "فقط المشرف يمكنه إزالة الشارات من الطلاب")
-    
-    # البحث عن الشارة وحذفها
-    result = await db.weekly_badges.delete_one({
-        "student_id": data.student_id,
-        "badge_id": data.badge_id
-    })
-    
-    if result.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="الشارة غير موجودة للطالب")
-    
-    # تحديث شارات الطالب
-    await db.student_points.update_one(
-        {"student_id": data.student_id},
-        {
-            "$pull": {"weekly_badges": data.badge_id},
-            "$inc": {"badges_count": -1}
-        }
-    )
-    
-    # سجل التدقيق
-    await create_audit_log(
-        actor_id=current_user["user_id"],
-        actor_role=current_user["role"],
-        target_student_id=data.student_id,
-        field_changed="badge_removed",
-        old_value=data.badge_id,
-        new_value=data.reason or ""
-    )
-    
-    return {"message": "تمت إزالة الشارة من الطالب"}
-
 # ============== SHEIKH UPDATE STUDENT ROUTES ==============
 
 @api_router.put("/sheikh/students/{student_id}")
@@ -11202,12 +10901,12 @@ async def export_all_students_excel(term_id: Optional[str] = None, current_user:
     summary_sheet.right_to_left()
     
     # العنوان
-    summary_sheet.merge_range('A1:L1', f'نادي الحفاظ - {term_name}', title_format)
-    summary_sheet.merge_range('A2:L2', f'تاريخ التصدير: {datetime.now().strftime("%Y-%m-%d")}', cell_format)
+    summary_sheet.merge_range('A1:K1', f'نادي الحفاظ - {term_name}', title_format)
+    summary_sheet.merge_range('A2:K2', f'تاريخ التصدير: {datetime.now().strftime("%Y-%m-%d")}', cell_format)
     
     # رؤوس الأعمدة
     headers = ['#', 'اسم الطالب', 'المجموعة', 'النقاط', 'الحضور', 'الغياب', 'نسبة الحضور', 
-               'عدد التسميعات', 'نسبة التسميع', 'ورق المتابعة', 'الشارات', 'ملاحظات']
+               'عدد التسميعات', 'نسبة التسميع', 'ورق المتابعة', 'ملاحظات']
     
     for col, header in enumerate(headers):
         summary_sheet.write(3, col, header, header_format)
@@ -11215,8 +10914,8 @@ async def export_all_students_excel(term_id: Optional[str] = None, current_user:
     summary_sheet.set_column('A:A', 5)
     summary_sheet.set_column('B:B', 25)
     summary_sheet.set_column('C:C', 15)
-    summary_sheet.set_column('D:K', 12)
-    summary_sheet.set_column('L:L', 30)
+    summary_sheet.set_column('D:J', 12)
+    summary_sheet.set_column('K:K', 30)
     
     row = 4
     for idx, student in enumerate(students, 1):
@@ -11256,9 +10955,6 @@ async def export_all_students_excel(term_id: Optional[str] = None, current_user:
             track_query["$or"] = [{"term_id": term_id_filter}, {"term_id": None}, {"term_id": {"$exists": False}}]
         tracking_count = await db.tracking_sheets.count_documents(track_query)
         
-        # جلب الشارات
-        badges_count = points.get("badges_count", 0) if points else 0
-        
         # جلب المجموعة
         group_name = ""
         if student.get("group_id"):
@@ -11276,8 +10972,7 @@ async def export_all_students_excel(term_id: Optional[str] = None, current_user:
         summary_sheet.write(row, 7, recitation_count, cell_format)
         summary_sheet.write(row, 8, f"{recitation_rate}%", success_format if recitation_rate >= 80 else (warning_format if recitation_rate >= 60 else danger_format))
         summary_sheet.write(row, 9, tracking_count, cell_format)
-        summary_sheet.write(row, 10, badges_count, cell_format)
-        summary_sheet.write(row, 11, "", cell_format)
+        summary_sheet.write(row, 10, "", cell_format)
         
         row += 1
     
@@ -13527,7 +13222,8 @@ async def groups_overview(date: Optional[str] = None, current_user: dict = Depen
     groups = await db.groups.find(gq, {"_id": 0}).to_list(3000)
     gids = [g["id"] for g in groups]
     students = await db.users.find({"role": "student", "group_id": {"$in": gids}},
-                                   {"_id": 0, "id": 1, "name": 1, "group_id": 1, "is_group_assistant": 1}).to_list(10000)
+                                   {"_id": 0, "id": 1, "name": 1, "group_id": 1, "is_group_assistant": 1,
+                                    "initial_assessment_done": 1}).to_list(10000)
     sids = [s["id"] for s in students]
 
     atts = await db.attendance.find({"student_id": {"$in": sids}, "date": day},
@@ -13650,6 +13346,7 @@ async def groups_overview(date: Optional[str] = None, current_user: dict = Depen
             "groups_done": sum(1 for r in rows if r["status"] == "done"),
             "groups_none": sum(1 for r in rows if r["status"] == "none"),
             "tracking_sheets": sum(r["tracking_sheets"] or 0 for r in rows),
+            "needs_assessment": sum(1 for s in students if not s.get("initial_assessment_done")),
         },
         "week_start": week_start_d.isoformat(),
         "groups": rows,
@@ -14141,7 +13838,9 @@ async def _group_report_data(group_id: str, date_from: str, date_to: str, curren
     while w <= end:
         weeks.append(w.isoformat())
         w += timedelta(days=7)
-    n_weeks = len(weeks)
+    # المستحق من الورق: الأسابيع التي انتهت. الأسبوع الجاري (تسليمه بعد نهايته) يُحسب لمن سُجّلت ورقته فقط
+    today = datetime.strptime(_jordan_today(), "%Y-%m-%d").date()
+    due = {wk for wk in weeks if datetime.strptime(wk, "%Y-%m-%d").date() + timedelta(days=7) <= today}
 
     students = await db.users.find({"role": "student", "group_id": group_id},
                                    {"_id": 0, "id": 1, "name": 1}).sort("name", 1).to_list(1000)
@@ -14149,8 +13848,9 @@ async def _group_report_data(group_id: str, date_from: str, date_to: str, curren
     sheets = await db.tracking_sheets.find({"student_id": {"$in": sids}, "week_start": {"$in": weeks}},
                                            {"_id": 0, "student_id": 1, "week_start": 1, "data": 1}).to_list(50000)
     atts = await db.attendance.find({"student_id": {"$in": sids}, "date": {"$gte": d0, "$lte": d1}},
-                                    {"_id": 0, "student_id": 1, "status": 1, "date": 1}).to_list(100000)
-    lesson_dates = sorted({a["date"] for a in atts})
+                                    {"_id": 0, "student_id": 1, "status": 1, "date": 1, "group_id": 1}).to_list(100000)
+    # أيام دوام هذه الشعبة: لا تدخل فيها أيام شعبة سابقة لطالب منقول
+    lesson_dates = {a["date"] for a in atts if (a.get("group_id") or group_id) == group_id}
 
     by_sheet: Dict[str, list] = {}
     for sh in sheets:
@@ -14165,6 +13865,7 @@ async def _group_report_data(group_id: str, date_from: str, date_to: str, curren
     rows = []
     for s in students:
         shs = by_sheet.get(s["id"], [])
+        expected = len(due | {sh["week_start"] for sh in shs})
         prayers = sitting = 0
         for sh in shs:
             p, q = _sheet_prayers_sitting(sh)
@@ -14176,14 +13877,15 @@ async def _group_report_data(group_id: str, date_from: str, date_to: str, curren
         excused = sum(1 for a in al if a.get("status") == "excused")
         rows.append({
             "student_id": s["id"], "name": s.get("name") or "",
-            "sheets": len(shs),
-            "prayers": prayers, "prayers_max": n_weeks * TRACKING_PRAYERS_MAX,
-            "prayers_pct": pct(prayers, n_weeks * TRACKING_PRAYERS_MAX),
-            "sitting_days": sitting, "sitting_max": n_weeks * SITTING_DAYS_MAX,
-            "sitting_pct": pct(sitting, n_weeks * SITTING_DAYS_MAX),
+            "sheets": len(shs), "sheets_expected": expected,
+            "prayers": prayers, "prayers_max": expected * TRACKING_PRAYERS_MAX,
+            "prayers_pct": pct(prayers, expected * TRACKING_PRAYERS_MAX),
+            "sitting_days": sitting, "sitting_max": expected * SITTING_DAYS_MAX,
+            "sitting_pct": pct(sitting, expected * SITTING_DAYS_MAX),
             "present": present, "absent": absent, "excused": excused,
-            "attendance_days": len(lesson_dates),
-            "attendance_pct": pct(present, len(lesson_dates)),
+            # من الأيام المسجّلة للطالب نفسه، كما في صفحته
+            "attendance_days": len(al),
+            "attendance_pct": pct(present, len(al)),
         })
 
     def avg(key):
@@ -14192,11 +13894,11 @@ async def _group_report_data(group_id: str, date_from: str, date_to: str, curren
 
     return {
         "group": {"id": group["id"], "name": group.get("name"), "sheikhs": await group_sheikh_names_str(group)},
-        "date_from": d0, "date_to": d1, "weeks": n_weeks, "lesson_days": len(lesson_dates),
+        "date_from": d0, "date_to": d1, "weeks": len(due), "lesson_days": len(lesson_dates),
         "summary": {
             "students": len(rows),
             "sheets_submitted": sum(r["sheets"] for r in rows),
-            "sheets_expected": n_weeks * len(rows),
+            "sheets_expected": sum(r["sheets_expected"] for r in rows),
             "prayers_pct": avg("prayers_pct"),
             "sitting_pct": avg("sitting_pct"),
             "attendance_pct": avg("attendance_pct"),
@@ -14237,7 +13939,7 @@ async def group_report_export(group_id: str, date_from: str, date_to: str, curre
         row = 3 + i
         sh.write(row, 0, i, cell_f)
         sh.write(row, 1, r["name"], name_f)
-        sh.write_row(row, 2, [f'{r["sheets"]}/{data["weeks"]}', r["prayers"], r["prayers_max"]], cell_f)
+        sh.write_row(row, 2, [f'{r["sheets"]}/{r["sheets_expected"]}', r["prayers"], r["prayers_max"]], cell_f)
         sh.write(row, 5, r["prayers_pct"] if r["prayers_pct"] is not None else '—', pct_f)
         sh.write_row(row, 6, [r["sitting_days"], r["sitting_max"]], cell_f)
         sh.write(row, 8, r["sitting_pct"] if r["sitting_pct"] is not None else '—', pct_f)

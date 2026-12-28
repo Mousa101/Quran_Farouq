@@ -8,10 +8,12 @@ import { UserPlus, Clock, Phone, Mail, Key, Copy, CheckCircle, School, Home, Cal
 import { toast } from 'sonner';
 import RegistrationLinks from '../components/RegistrationLinks';
 import { formatDate as fmtDate } from '../lib/utils';
+import PendingPhone from '../components/mobile/PendingPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const PendingStudents = () => {
+const PendingStudentsDesktop = () => {
   const [pendingData, setPendingData] = useState({ students: [], sheikhs: [], admins: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [selectedUser, setSelectedUser] = useState(null);
@@ -230,5 +232,7 @@ const PendingStudents = () => {
     </div>
   );
 };
+
+const PendingStudents = () => (useIsPhone() ? <PendingPhone /> : <PendingStudentsDesktop />);
 
 export default PendingStudents;

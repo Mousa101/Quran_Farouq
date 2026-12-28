@@ -10,10 +10,12 @@ import { User, Phone, School, Camera, Save, ArrowRight, Loader2, Calendar, Build
 import { toast } from 'sonner';
 import { MOSQUES, MOSQUE_OTHER, SCHOOL_GRADES, PHONE_PLACEHOLDER, normalizePhone, phoneError } from '../lib/constants';
 import { defaultAvatar, readImageFile } from '../lib/avatar';
+import { useIsPhone } from '../hooks/useIsPhone';
+import ProfilePhone from '../components/mobile/ProfilePhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const StudentEditProfile = () => {
+const StudentEditProfileDesktop = () => {
   const navigate = useNavigate();
   const { user, updateUser } = useAuth();
   const [loading, setLoading] = useState(true);
@@ -406,5 +408,8 @@ const StudentEditProfile = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const StudentEditProfile = () => (useIsPhone() ? <ProfilePhone /> : <StudentEditProfileDesktop />);
 
 export default StudentEditProfile;

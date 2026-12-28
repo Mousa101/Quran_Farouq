@@ -18,10 +18,12 @@ import {
   getCurrentWeekStart, weekRangeLabel, TRACKING_BASE_MAX, SITTING_DAYS_MAX,
   emptyDaily, normalizeDaily, dailyTotals,
 } from '../lib/trackingWeek';
+import { useIsPhone } from '../hooks/useIsPhone';
+import TrackingPhone from '../components/mobile/TrackingPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const StudentTracking = () => {
+const StudentTrackingDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [sheets, setSheets] = useState([]);
@@ -229,9 +231,6 @@ const StudentTracking = () => {
                   <p className={isDark ? 'text-slate-300' : 'text-slate-600'}>النقاط المتوقعة</p>
                   <p className="text-3xl font-bold text-emerald-400">{calculatePoints()} نقطة</p>
                   <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>الحد الأقصى: {TRACKING_BASE_MAX + customMax()} نقطة</p>
-                  {calculatePoints() >= 0.9 * (TRACKING_BASE_MAX + customMax()) && (
-                    <p className="text-amber-400 text-sm mt-2">🏅 ستحصل على شارة العابد!</p>
-                  )}
                 </div>
 
                 <Button type="submit" className="w-full bg-purple-600 hover:bg-purple-700" disabled={submitting}>
@@ -400,5 +399,8 @@ const StudentTracking = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const StudentTracking = () => (useIsPhone() ? <TrackingPhone /> : <StudentTrackingDesktop />);
 
 export default StudentTracking;

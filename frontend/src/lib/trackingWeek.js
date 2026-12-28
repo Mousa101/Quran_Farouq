@@ -7,7 +7,7 @@ export const SITTING_POINTS_PER_DAY = 5; // 7 أيام = 35 نقطة
 export const TRACKING_BASE_MAX = PRAYERS_MAX + SITTING_DAYS_MAX * SITTING_POINTS_PER_DAY; // 70
 
 // YYYY-MM-DD بالتوقيت المحلي (toISOString يحوّل إلى UTC فيتأخر يومًا بعد منتصف الليل في الأردن)
-const toYmd = (d) =>
+export const toYmd = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 export const getCurrentWeekStart = () => {

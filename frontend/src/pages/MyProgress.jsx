@@ -10,10 +10,12 @@ import {
   Award, Star, TrendingUp, Clock, Users, Sparkles
 } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
+import { useIsPhone } from '../hooks/useIsPhone';
+import ProgressPhone from '../components/mobile/ProgressPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const MyProgress = () => {
+const MyProgressDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [stats, setStats] = useState(null);
@@ -292,5 +294,8 @@ const MyProgress = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const MyProgress = () => (useIsPhone() ? <ProgressPhone /> : <MyProgressDesktop />);
 
 export default MyProgress;

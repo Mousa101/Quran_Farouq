@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { useTheme } from '../context/ThemeContext';
 
 // روابط الدخول المنفصلة: يرسل المدير لكل فئة رابطها، وفي صفحة الدخول رابط لإنشاء حساب جديد من النوع نفسه
-const LINKS = [
+export const LINKS = [
   { path: '/login/student', label: 'رابط الطلاب (دخول أو إنشاء حساب)', icon: GraduationCap, color: 'text-emerald-400' },
   { path: '/login/teacher', label: 'رابط المشرفين (دخول أو إنشاء حساب)', icon: BookOpen, color: 'text-blue-400' },
   { path: '/login/admin', label: 'رابط المدراء (دخول أو إنشاء حساب)', icon: Shield, color: 'text-purple-400' },

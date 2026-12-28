@@ -71,6 +71,7 @@ const AdminDashboard = () => {
   const [showWeekBreakdown, setShowWeekBreakdown] = useState(false);
   // التفاصيل والإدارة المتقدمة مطويّة افتراضيًا (الرئيسية للإجراءات السريعة فقط)
   const [showDetails, setShowDetailsState] = useState(() => {
+    if (window.location.hash === '#late-sheikhs') return true; // من تنبيه الشاشة الرئيسية في الجوال
     try { return localStorage.getItem('adminDashDetails') === '1'; } catch { return false; }
   });
   const setShowDetails = (v) => {
@@ -338,6 +339,7 @@ const AdminDashboard = () => {
     try {
       const res = await axios.get(`${API}/reports/late-sheikhs`);
       setLateSheikhs(res.data?.sheikhs || []);
+      if (window.location.hash === '#late-sheikhs') setTimeout(() => document.getElementById('late-sheikhs')?.scrollIntoView(), 300);
     } catch (error) {
       console.error('Error loading late sheikhs:', error);
     }

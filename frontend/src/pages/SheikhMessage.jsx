@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import MessagePhone from '../components/mobile/MessagePhone';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -12,7 +14,7 @@ import { MessageSquare, Send } from 'lucide-react';
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 // T4 - مراسلة المشرف لطلابه
-const SheikhMessage = () => {
+const SheikhMessageDesktop = () => {
   const { isDark } = useTheme();
   const [groups, setGroups] = useState([]);
   const [groupId, setGroupId] = useState('all');
@@ -74,5 +76,7 @@ const SheikhMessage = () => {
     </div>
   );
 };
+
+const SheikhMessage = () => (useIsPhone() ? <MessagePhone /> : <SheikhMessageDesktop />);
 
 export default SheikhMessage;

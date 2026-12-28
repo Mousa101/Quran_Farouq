@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { featureOn } from '../lib/navItems';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Progress } from '../components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
@@ -9,16 +10,17 @@ import {
   Star, Trophy, Award, Target, Zap, Crown, Medal, Gift,
   BookMarked, Hand, Sunrise, Moon, Clock, Users, CheckCircle, Sparkles
 } from 'lucide-react';
+import { useIsPhone } from '../hooks/useIsPhone';
+import MyPointsPhone from '../components/mobile/MyPointsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const MyPoints = () => {
-  const { user } = useAuth();
+const MyPointsDesktop = () => {
+  const { user, uiSettings } = useAuth();
   const { isDark } = useTheme();
   const [pointsData, setPointsData] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [leaderboard, setLeaderboard] = useState([]);
-  const [weeklyBadges, setWeeklyBadges] = useState({ current_week_badges: [], total_badges_count: 0 });
   const [studentStats, setStudentStats] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -28,18 +30,16 @@ const MyPoints = () => {
 
   const fetchData = async () => {
     try {
-      const [pointsRes, transactionsRes, leaderboardRes, badgesRes, statsRes] = await Promise.all([
+      const [pointsRes, transactionsRes, leaderboardRes, statsRes] = await Promise.all([
         axios.get(`${API}/points/my-points`),
         axios.get(`${API}/points/transactions`),
         axios.get(`${API}/rankings/group`),  // ترتيب حسب المجموعة
-        axios.get(`${API}/badges/student/${user?.id}`).catch(() => ({ data: { current_week_badges: [], total_badges_count: 0 } })),
         axios.get(`${API}/statistics/student/${user?.id}`)
       ]);
       
       setPointsData(pointsRes.data);
       setTransactions(transactionsRes.data);
       setLeaderboard(leaderboardRes.data);
-      setWeeklyBadges(badgesRes.data);
       setStudentStats(statsRes.data);
     } catch (error) {
       console.error('Error:', error);
@@ -97,24 +97,13 @@ const MyPoints = () => {
   // الحد الأقصى للفصل 1000 نقطة
   const maxPoints = 1000;
   const progressToMax = pointsData ? Math.min((pointsData.total_points / maxPoints) * 100, 100) : 0;
-  // استخدم my_rank من API الجديد أو ابحث في القائمة
-  const myRankIndexRaw = leaderboard.my_rank?.position 
-    ? leaderboard.my_rank.position - 1 
-    : (leaderboard.scores || leaderboard)?.findIndex?.(l => l.student_id === user?.id) ?? 0;
-  const myRank = myRankIndexRaw >= 0 ? myRankIndexRaw + 1 : 1; // المركز يبدأ من 1
-
-  // الشارات الأسبوعية المتاحة
-  const availableBadges = [
-    { id: 'worshipper', name: 'العابد', icon: '🏅', description: 'إتمام ورق المتابعة 90%+' },
-    { id: 'interactive', name: 'المتفاعل', icon: '⭐', description: 'يمنحها المشرف' },
-    { id: 'committed', name: 'الملتزم', icon: '📅', description: 'حضور كل الدروس' },
-    { id: 'memorizer', name: 'الحافظ', icon: '📖', description: 'تسميع في كل درس' }
-  ];
+  // الترتيب في المجموعة يظهر فقط إن شغّله المدير من «إعدادات العرض»
+  const myRank = (featureOn(uiSettings, 'student_rank') && leaderboard.my_rank?.position) || 0;
 
   return (
     <div className="space-y-6 animate-fadeIn" data-testid="my-points-page">
       <div>
-        <h1 className={`text-2xl font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>نقاطي وشاراتي</h1>
+        <h1 className={`text-2xl font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>نقاطي</h1>
         <p className={isDark ? 'text-slate-400' : 'text-slate-600'}>تابع إنجازاتك ومكافآتك (الحد الأقصى: 1000 نقطة في الفصل)</p>
       </div>
 
@@ -126,7 +115,7 @@ const MyPoints = () => {
             <div className="w-20 h-20 mx-auto rounded-full bg-emerald-500/20 flex items-center justify-center mb-4 animate-pulse-glow">
               {getRankIcon(myRank)}
             </div>
-            <h2 className={`text-3xl font-bold ${isDark ? 'text-white' : 'text-slate-900'} mb-1`}>{getRankName(myRank)}</h2>
+            <h2 className={`text-3xl font-bold ${isDark ? 'text-white' : 'text-slate-900'} mb-1`}>{myRank ? getRankName(myRank) : `${pointsData?.total_points || 0} نقطة`}</h2>
             
             <div className="space-y-2">
               <div className="flex justify-between text-sm">
@@ -191,53 +180,6 @@ const MyPoints = () => {
           </CardContent>
         </Card>
       </div>
-
-      {/* Weekly Badges */}
-      <Card className={isDark ? 'glass-card border-white/10' : 'bg-white border-slate-200'}>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className={`text-xl font-bold ${isDark ? 'text-white' : 'text-slate-900'} flex items-center gap-3`}>
-              <Gift className="w-6 h-6 text-amber-400" />
-              الشارات الأسبوعية
-            </CardTitle>
-            <div className="text-left">
-              <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>إجمالي الشارات</p>
-              <p className="text-2xl font-bold text-amber-400">{weeklyBadges.total_badges_count || 0}</p>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <p className={`text-sm mb-4 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-            الشارات تُمنح أسبوعياً وتُسحب في بداية كل أسبوع جديد - حاول الحصول عليها كل أسبوع!
-          </p>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {availableBadges.map((badge) => {
-              const earned = weeklyBadges.current_week_badges?.some(b => b.badge_id === badge.id);
-              return (
-                <div
-                  key={badge.id}
-                  className={`p-4 rounded-xl text-center transition-all ${
-                    earned 
-                      ? 'bg-emerald-500/10 border-2 border-emerald-500/50 shadow-lg shadow-emerald-500/20' 
-                      : `${isDark ? 'bg-slate-800/30 border border-slate-700/30' : 'bg-slate-50 border border-slate-200'} opacity-60`
-                  }`}
-                >
-                  <span className="text-4xl mb-2 block">{badge.icon}</span>
-                  <h4 className={`font-bold text-sm ${earned ? 'text-emerald-400' : isDark ? 'text-slate-500' : 'text-slate-600'}`}>
-                    {badge.name}
-                  </h4>
-                  <p className={`text-xs mt-1 ${earned ? (isDark ? 'text-slate-400' : 'text-slate-600') : (isDark ? 'text-slate-600' : 'text-slate-500')}`}>
-                    {badge.description}
-                  </p>
-                  {earned && (
-                    <p className="text-emerald-400 text-xs mt-2 font-bold">✓ حصلت عليها!</p>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </CardContent>
-      </Card>
 
       {/* Recent Transactions */}
       <Card className={isDark ? 'glass-card border-white/10' : 'bg-white border-slate-200'}>
@@ -318,5 +260,8 @@ const MyPoints = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const MyPoints = () => (useIsPhone() ? <MyPointsPhone /> : <MyPointsDesktop />);
 
 export default MyPoints;

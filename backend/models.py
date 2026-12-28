@@ -311,6 +311,7 @@ class TrackingSheetCreate(BaseModel):
     student_id: str
     week_start: str
     image_base64: Optional[str] = None  # Optional now
+    preview: bool = False  # قراءة الصورة فقط دون حفظ
 
 class TrackingSheetManualCreate(BaseModel):
     """إدخال يدوي لورقة المتابعة"""
@@ -518,80 +519,7 @@ class WeeklyRanking(BaseModel):
     scores: List[StudentScore] = []
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-# Points & Badges System - Updated
-WEEKLY_BADGES = {
-    "worshipper": {
-        "id": "worshipper",
-        "name": "العابد",
-        "description": "إتمام ورق المتابعة بنسبة 90% أو أكثر",
-        "icon": "🏅",
-        "category": "tracking"
-    },
-    "interactive": {
-        "id": "interactive",
-        "name": "المتفاعل",
-        "description": "يمنحها المشرف للطالب المتفاعل",
-        "icon": "⭐",
-        "category": "interaction"
-    },
-    "committed": {
-        "id": "committed",
-        "name": "الملتزم",
-        "description": "الالتزام بحضور كل الدروس",
-        "icon": "📅",
-        "category": "attendance"
-    },
-    "memorizer": {
-        "id": "memorizer",
-        "name": "الحافظ",
-        "description": "التسميع في كل درس",
-        "icon": "📖",
-        "category": "recitation"
-    }
-}
-
-class Badge(BaseModel):
-    id: str
-    name: str
-    description: str
-    icon: str
-    points_required: int = 0
-    category: str  # attendance, recitation, tracking, interaction, special
-
-# نماذج إدارة الشارات
-class BadgeTypeCreate(BaseModel):
-    """إنشاء نوع شارة جديد - المدير فقط"""
-    id: str
-    name: str
-    description: str
-    icon: str
-    points_required: int = 0
-    category: str
-
-class BadgeAssign(BaseModel):
-    """تعيين شارة لطالب - المشرف فقط"""
-    student_id: str
-    badge_id: str
-    notes: Optional[str] = None
-
-class BadgeRemove(BaseModel):
-    """إزالة شارة من طالب - المشرف فقط"""
-    student_id: str
-    badge_id: str
-    reason: Optional[str] = None
-
-class WeeklyBadge(BaseModel):
-    """شارة أسبوعية للطالب"""
-    model_config = ConfigDict(extra="ignore")
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    student_id: str
-    badge_id: str  # worshipper, interactive, committed, memorizer
-    badge_name: str
-    badge_icon: str
-    week_start: str  # بداية الأسبوع
-    granted_by: Optional[str] = None  # من منحها (sheikh_id or system)
-    granted_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-
+# Points System
 class InteractionGrant(BaseModel):
     """منح نقاط التفاعل من المشرف"""
     model_config = ConfigDict(extra="ignore")
@@ -632,8 +560,6 @@ class StudentPoints(BaseModel):
     tracking_points: int = 0  # نقاط ورق المتابعة
     interaction_points: int = 0  # نقاط التفاعل من المشرف
     admin_bonus_points: int = 0  # نقاط إدارية للتميز
-    weekly_badges: List[str] = []  # شارات الأسبوع الحالي
-    badges_count: int = 0  # عدد الشارات المكتسبة (إجمالي)
     level: int = 1
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

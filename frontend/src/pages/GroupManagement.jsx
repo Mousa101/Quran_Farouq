@@ -18,10 +18,12 @@ import { toast } from 'sonner';
 import BulkOperations from './BulkOperations';
 import StudentLink from '../components/StudentLink';
 import { avatarSrc, onAvatarError } from '../lib/avatar';
+import GroupsPhone from '../components/mobile/GroupsPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const GroupManagement = () => {
+const GroupManagementDesktop = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [groups, setGroups] = useState([]);
@@ -625,5 +627,7 @@ const GroupManagement = () => {
     </div>
   );
 };
+
+const GroupManagement = () => (useIsPhone() ? <GroupsPhone /> : <GroupManagementDesktop />);
 
 export default GroupManagement;

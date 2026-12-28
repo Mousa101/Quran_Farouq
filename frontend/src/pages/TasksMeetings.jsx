@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
 import { RichText, RichTextarea } from '../components/RichText';
+import TasksPhone from '../components/mobile/TasksPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 import { CATEGORY_COLORS } from '../lib/taskCategories';
 import { TASK_STATUS, TASK_PRIORITY } from '../lib/tasks';
 
@@ -22,7 +24,7 @@ const EMPTY_TASK = { title: '', details: '', priority: 'normal', due_date: '', a
 const MULTI = '__multi'; // خيار «عدة مشرفين»
 
 // قائمة المهام (المدير). محاضر الاجتماعات في صفحة مستقلة، ومنها تُرحَّل البنود إلى هنا.
-const TasksMeetings = () => {
+const TasksDesktop = () => {
   const { isDark } = useTheme();
   const [tab, setTab] = useState('tasks');
   const [sheikhs, setSheikhs] = useState([]);
@@ -526,5 +528,7 @@ const TasksMeetings = () => {
     </div>
   );
 };
+
+const TasksMeetings = () => (useIsPhone() ? <TasksPhone /> : <TasksDesktop />);
 
 export default TasksMeetings;

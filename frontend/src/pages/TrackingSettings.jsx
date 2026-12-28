@@ -10,6 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Switch } from '../components/ui/switch';
 import { Settings, Clock, Calendar, CheckCircle, XCircle, Loader2, Trophy } from 'lucide-react';
 import { toast } from 'sonner';
+import TrackingSettingsPhone from '../components/mobile/TrackingSettingsPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -26,7 +28,7 @@ const DAYS = [
   { value: 'friday', label: 'الجمعة' }
 ];
 
-const TrackingSettings = () => {
+const TrackingSettingsDesktop = () => {
   const { isDark } = useTheme();
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -533,6 +535,13 @@ const TrackingSettings = () => {
       </Card>
     </div>
   );
+};
+
+// صفحة المشرف لها شكل جوال؛ وصفحة المدير (ومعها نقاط التميز) بشكلها الحالي
+const TrackingSettings = () => {
+  const { user } = useAuth();
+  const isPhone = useIsPhone();
+  return isPhone && user?.role === 'sheikh' ? <TrackingSettingsPhone /> : <TrackingSettingsDesktop />;
 };
 
 export default TrackingSettings;

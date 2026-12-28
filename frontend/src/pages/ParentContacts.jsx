@@ -13,6 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import StudentLink from '../components/StudentLink';
 import { PhoneCall, Plus, Loader2, History, Trash2, CheckCircle2, XCircle, Search } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
+import ContactsPhone from '../components/mobile/ContactsPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const METHODS = ['اتصال', 'واتساب', 'رسالة', 'زيارة', 'لقاء في المركز', 'أخرى'];
@@ -21,7 +23,7 @@ const EMPTY = { contacted: true, contact_date: today(), method: 'اتصال', no
 
 // ملف التواصل مع الأهل: لكل طالب هل تم التواصل مع أهله، متى، وكيف، والملاحظات.
 // المشرف يسجّل لطلابه، والمدير يرى ويسجّل للجميع.
-const ParentContacts = () => {
+const ParentContactsDesktop = () => {
   const { isDark } = useTheme();
   const { user } = useAuth();
   const [rows, setRows] = useState([]);
@@ -246,5 +248,7 @@ const ParentContacts = () => {
     </div>
   );
 };
+
+const ParentContacts = () => (useIsPhone() ? <ContactsPhone /> : <ParentContactsDesktop />);
 
 export default ParentContacts;

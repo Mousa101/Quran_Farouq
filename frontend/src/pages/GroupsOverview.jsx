@@ -5,14 +5,15 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input';
 import { Button } from '../components/ui/button';
 import StudentLink from '../components/StudentLink';
+import GroupsOverviewPhone from '../components/mobile/GroupsOverviewPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
+import { jordanToday } from '../lib/day';
 import { formatDate as fmtDate } from '../lib/utils';
 import {
   LayoutGrid, Loader2, UserCheck, BookOpen, FileText, ChevronDown, ChevronUp, CheckCircle2, AlertCircle, XCircle, RefreshCw,
 } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-
-const jordanToday = () => new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
 
 const STATUS = {
   done: { label: 'تم التسجيل', cls: 'bg-emerald-500/15 text-emerald-500', Icon: CheckCircle2 },
@@ -25,7 +26,7 @@ const ATT_LABEL = { present: 'حاضر', absent: 'غائب', excused: 'معذو�
 
 // نظرة عامة على المجموعات: الحضور والتسميع لكل مجموعة في يوم محدد، ومن سجّل.
 // تسجيل المشرف أو مساعده أو المدير يكفي للمجموعة. يوم السبت تظهر ورقة المتابعة.
-const GroupsOverview = () => {
+const GroupsOverviewDesktop = () => {
   const { isDark } = useTheme();
   const [date, setDate] = useState(jordanToday());
   const [data, setData] = useState(null);
@@ -188,5 +189,7 @@ const GroupsOverview = () => {
     </div>
   );
 };
+
+const GroupsOverview = () => (useIsPhone() ? <GroupsOverviewPhone /> : <GroupsOverviewDesktop />);
 
 export default GroupsOverview;

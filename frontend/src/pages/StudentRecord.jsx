@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { Navigate, useParams, Link } from 'react-router-dom';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
@@ -18,10 +18,11 @@ import autoTable from 'jspdf-autotable';
 import { formatDate as fmtDate } from '../lib/utils';
 import WeeklyTrackingGrid from '../components/WeeklyTrackingGrid';
 import { PRAYERS, dailyTotals, formatMinutes } from '../lib/trackingWeek';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const StudentRecord = () => {
+const StudentRecordDesktop = () => {
   const { studentId } = useParams();
   const { isDark } = useTheme();
   const [student, setStudent] = useState(null);
@@ -551,6 +552,12 @@ const StudentRecord = () => {
       </Card>
     </div>
   );
+};
+
+// في الجوال كل ما في السجل موجود في صفحة الطالب، ومنها ملف PDF
+const StudentRecord = () => {
+  const { studentId } = useParams();
+  return useIsPhone() ? <Navigate to={`/student/${studentId}`} replace /> : <StudentRecordDesktop />;
 };
 
 export default StudentRecord;

@@ -1,45 +1,17 @@
-import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
 import { Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useShell } from '../context/ShellContext';
 import { useTheme } from '../context/ThemeContext';
 import { defaultAvatar } from '../lib/avatar';
-
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 const ROLE_LABEL = { admin: 'مدير', sheikh: 'مشرف', student: 'طالب' };
 
 // #5 — شريط علوي في كل الصفحات: زر الإشعارات + اسم الحساب
 const TopBar = () => {
-  const { user, uiSettings } = useAuth();
-  // المدير قد يوقف الإشعارات للمشرفين أو الطلاب من «إعدادات العرض»
-  const notificationsOn = user?.role === 'admin' || uiSettings?.notifications?.[user?.role]?.enabled !== false;
+  const { user } = useAuth();
+  const { notificationsOn, unread, refreshUnread } = useShell();
   const { isDark } = useTheme();
-  const [unread, setUnread] = useState(0);
-
-  const fetchUnread = async () => {
-    try {
-      const res = await axios.get(`${API}/notifications`);
-      setUnread((res.data || []).filter((n) => !n.is_read).length);
-    } catch (e) { /* ignore */ }
-  };
-
-  useEffect(() => {
-    if (!user || !notificationsOn) return;
-    fetchUnread();
-    const t = setInterval(fetchUnread, 30000); // تحديث كل 30 ثانية
-    return () => clearInterval(t);
-  }, [user, notificationsOn]); // eslint-disable-line
-
-  // نبضة «متصل الآن» كل دقيقة ما دامت الصفحة مفتوحة
-  useEffect(() => {
-    if (!user) return;
-    const ping = () => axios.post(`${API}/presence/ping`).catch(() => {});
-    ping();
-    const t = setInterval(ping, 60000);
-    return () => clearInterval(t);
-  }, [user]);
 
   if (!user) return null;
 
@@ -66,7 +38,7 @@ const TopBar = () => {
         to="/notifications"
         title="الإشعارات"
         className={`relative p-2 rounded-lg transition-colors ${isDark ? 'hover:bg-white/10 text-slate-300' : 'hover:bg-slate-100 text-slate-600'}`}
-        onClick={() => setTimeout(fetchUnread, 800)}
+        onClick={() => setTimeout(refreshUnread, 800)}
       >
         <Bell className="w-5 h-5" />
         {unread > 0 && (

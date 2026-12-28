@@ -13,6 +13,8 @@ import {
   Plus, Trash2, CheckCircle, XCircle, Clock, FileQuestion, 
   Users, Award, Eye, Play, BarChart, Edit2, ChevronRight, Check
 } from 'lucide-react';
+import { useIsPhone } from '../hooks/useIsPhone';
+import ExamsPhone from '../components/mobile/ExamsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -23,7 +25,7 @@ const CATEGORIES = [
   { value: 'general', label: 'عام' }
 ];
 
-const OnlineExams = () => {
+const OnlineExamsDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [exams, setExams] = useState([]);
@@ -711,6 +713,13 @@ const OnlineExams = () => {
       </Dialog>
     </div>
   );
+};
+
+// الطالب في الجوال: اختباراته كلها في شاشة واحدة
+const OnlineExams = () => {
+  const { user } = useAuth();
+  const isPhone = useIsPhone();
+  return isPhone && user?.role === 'student' ? <ExamsPhone /> : <OnlineExamsDesktop />;
 };
 
 export default OnlineExams;

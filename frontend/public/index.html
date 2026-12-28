@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl" translate="no">
     <head>
         <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content" />
         <meta name="theme-color" content="#0f172a" />
         <meta name="description" content="مركز الفاروق القرآني — متابعة الحلقات والحفظ والحضور" />
         <!-- الصفحة عربية: نمنع الترجمة التلقائية (كانت تحوّل «الفجر» إلى «الأسد» و«العصر» إلى «عنصر» على بعض الأجهزة) -->
@@ -31,6 +31,21 @@
         <link rel="icon" type="image/png" href="%PUBLIC_URL%/logo.png" />
         <link rel="apple-touch-icon" href="%PUBLIC_URL%/icons/apple-touch-icon.png" />
         <script src="https://assets.emergent.sh/scripts/emergent-main.js"></script>
+        <!-- إن تعذّر تحميل ملفات الموقع نفسها (انقطاع أثناء الفتح) نعرض رسالة وزرًا بدل صفحة فارغة -->
+        <script>
+          window.addEventListener('error', function (event) {
+            var el = event.target;
+            if (!el || el.tagName !== 'SCRIPT' || el.src.indexOf(location.origin + '/static/') !== 0) return;
+            var show = function () {
+              document.getElementById('root').innerHTML =
+                '<div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:#020817;color:#f8fafc;font-family:sans-serif">' +
+                '<h1 style="font-size:20px">تعذّر تحميل الموقع</h1><p style="color:#94a3b8">تأكد من اتصال الإنترنت ثم أعد المحاولة.</p>' +
+                '<button onclick="location.reload()" style="min-height:48px;padding:0 32px;border:0;border-radius:12px;background:#10b981;color:#04130d;font-size:16px;font-weight:700">إعادة المحاولة</button></div>';
+            };
+            window.addEventListener('online', function () { location.reload(); });
+            if (document.getElementById('root')) show(); else document.addEventListener('DOMContentLoaded', show);
+          }, true);
+        </script>
     </head>
     <body class="notranslate">
         <noscript>You need to enable JavaScript to run this app.</noscript>

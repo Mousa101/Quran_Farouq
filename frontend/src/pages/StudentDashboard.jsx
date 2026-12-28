@@ -988,9 +988,6 @@ console.log(stats)
               <p className="text-slate-300">النقاط المتوقعة</p>
               <p className="text-3xl font-bold text-purple-400">{calculateTrackingPoints()} نقطة</p>
               <p className="text-xs text-slate-500">من أصل {trackingMax} نقطة</p>
-              {calculateTrackingPoints() >= 0.9 * trackingMax && (
-                <p className="text-amber-400 text-sm mt-2">🏅 ستحصل على شارة العابد!</p>
-              )}
             </div>
           </div>
 

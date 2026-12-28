@@ -1,0 +1,78 @@
+apply plugin: 'com.android.application'
+
+// الاسم والمعرّف والإصدار من mobile/app.config.json (مصدر واحد)
+def appConfig = new groovy.json.JsonSlurper().parse(rootProject.file('../app.config.json'), 'UTF-8')
+
+// مفتاح التوقيع خارج المستودع (المستودع عام): بجانب مجلد المشروع في keys/
+def signingFile = rootProject.file(System.getenv('APP_SIGNING_FILE') ?: '../../../keys/farouq-signing.properties')
+def signing = new Properties()
+if (signingFile.exists()) signingFile.withReader('UTF-8') { signing.load(it) }
+
+android {
+    namespace "com.farouqquran.app"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.farouqquran.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode appConfig.versionCode
+        versionName appConfig.version
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        release {
+            if (signing.storeFile) {
+                storeFile new File(signingFile.parentFile, signing.storeFile)
+                storePassword signing.storePassword
+                keyAlias signing.keyAlias
+                keyPassword signing.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            // تُثبَّت بجانب النسخة الأصلية ولا تستبدلها
+            applicationIdSuffix ".test"
+            resValue "string", "app_name", "${appConfig.appName} (تجربة)"
+            resValue "string", "title_activity_main", "${appConfig.appName} (تجربة)"
+        }
+        release {
+            // بلا مفتاح يفشل البناء بدل إنتاج نسخة لا يمكن تحديثها لاحقًا
+            signingConfig signingConfigs.release
+            resValue "string", "app_name", appConfig.appName
+            resValue "string", "title_activity_main", appConfig.appName
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

@@ -1,6 +1,7 @@
-import { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useCallback, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
 import { ROLE_SLUGS, rememberLoginRole } from '../lib/authRoutes';
+import { isNativeApp } from '../lib/nativeApp';
 
 const AuthContext = createContext(null);
 
@@ -24,6 +25,18 @@ const storeToken = (t) => {
   localStorage.setItem(TOKEN_KEY, t);   // تذكّر للتبويبات الجديدة
 };
 
+// داخل التطبيق: جلسة 30 يومًا تتجدد مع كل فتح (الخادم يفحص الحساب في كل طلب بهذه الجلسة)
+const extendAppSession = async () => {
+  if (!isNativeApp()) return;
+  const before = sessionStorage.getItem(TOKEN_KEY);
+  try {
+    const { data } = await axios.post(`${API}/auth/app-session`);
+    if (sessionStorage.getItem(TOKEN_KEY) !== before) return; // خرج أو بدّل الحساب أثناء الطلب
+    storeToken(data.token);
+    axios.defaults.headers.common['Authorization'] = `Bearer ${data.token}`;
+  } catch (e) { /* تبقى الجلسة الحالية، ونحاول عند الفتح القادم */ }
+};
+
 const clearToken = () => {
   sessionStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(TOKEN_KEY);
@@ -34,6 +47,7 @@ export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(getInitialToken());
   const [loading, setLoading] = useState(true);
   const [uiSettings, setUiSettings] = useState(null); // إعدادات العرض التي يضبطها المدير
+  const [connectionLost, setConnectionLost] = useState(false); // الجلسة محفوظة لكن الخادم لا يرد
 
   useEffect(() => {
     if (token) {
@@ -47,15 +61,35 @@ export const AuthProvider = ({ children }) => {
   const fetchUser = async () => {
     try {
       const response = await axios.get(`${API}/auth/me`);
+      setConnectionLost(false);
       setUser(response.data);
+      extendAppSession();
       await refreshUiSettings();
     } catch (error) {
       console.error('Failed to fetch user:', error);
-      logout();
+      // الخروج فقط حين يرفض الخادم الجلسة (منتهية، أو الحساب محذوف/موقوف).
+      // انقطاع الإنترنت أو إعادة تشغيل الخادم لا يُخرج المستخدم.
+      if ([401, 403, 404].includes(error.response?.status)) {
+        setConnectionLost(false);
+        logout();
+      } else {
+        setConnectionLost(true);
+      }
     } finally {
       setLoading(false);
     }
   };
+
+  // العودة إلى التطبيق: ما شغّله المدير أو أطفأه يظهر دون إعادة فتحه
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userId) return undefined;
+    const onVisible = () => { if (!document.hidden) refreshUiSettings(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [userId]);
+
+  const retryConnection = useCallback(() => fetchUser(), []); // eslint-disable-line
 
   // role: الدور الذي تخصّه صفحة الدخول — الخادم يرفض حسابات الأدوار الأخرى
   const login = async (email, password, role = 'student') => {
@@ -76,7 +110,7 @@ export const AuthProvider = ({ children }) => {
     try {
       const res = await axios.get(`${API}/ui-settings`);
       setUiSettings(res.data);
-    } catch (e) { /* القيم الافتراضية: كل شيء ظاهر */ }
+    } catch (e) { /* تبقى آخر إعدادات معروفة */ }
   };
 
   const register = async (name, email, password, role, registrationCode = '', mosqueName = '', schoolName = '', schoolGrade = '', birthDate = '', profileImage = '', studentPhone = '', fatherPhone = '', motherPhone = '') => {
@@ -117,7 +151,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout, uiSettings, refreshUiSettings }}>
+    <AuthContext.Provider value={{ user, token, loading, connectionLost, retryConnection, login, register, logout, updateUser: setUser, uiSettings, refreshUiSettings }}>
       {children}
     </AuthContext.Provider>
   );

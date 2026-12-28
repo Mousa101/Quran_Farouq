@@ -6,10 +6,12 @@ import { Bell, Check, CheckCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatDistanceToNow } from 'date-fns';
 import { ar } from 'date-fns/locale';
+import { useIsPhone } from '../hooks/useIsPhone';
+import NotificationsPhone from '../components/mobile/NotificationsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const Notifications = () => {
+const NotificationsDesktop = () => {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -121,7 +123,7 @@ const Notifications = () => {
                       )}
                       <h3 className="text-lg font-bold text-white">{notification.title}</h3>
                     </div>
-                    <p className="text-slate-400">{notification.message}</p>
+                    <p className="text-slate-400 whitespace-pre-line">{notification.message}</p>
                     <p className="text-slate-500 text-sm mt-2">
                       {notification.created_at && formatDistanceToNow(new Date(notification.created_at), { 
                         addSuffix: true,
@@ -150,5 +152,8 @@ const Notifications = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const Notifications = () => (useIsPhone() ? <NotificationsPhone /> : <NotificationsDesktop />);
 
 export default Notifications;

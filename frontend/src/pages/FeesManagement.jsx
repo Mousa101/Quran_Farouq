@@ -11,6 +11,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { toast } from 'sonner';
 import { DollarSign, Plus, Trash2, Clock, CheckCircle, AlertCircle, Calendar, Search, FileDown } from 'lucide-react';
 import AdminFeesBoard from '../components/AdminFeesBoard';
+import FeesPhone from '../components/mobile/FeesPhone';
+import MyFeesPhone from '../components/mobile/MyFeesPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -33,7 +36,7 @@ const PAYMENT_STATUS = {
 
 };
 
-const FeesManagement = () => {
+const FeesManagementDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [fees, setFees] = useState([]);
@@ -62,7 +65,8 @@ const FeesManagement = () => {
     try {
       const [feesRes, studentsRes] = await Promise.all([
         axios.get(`${API}/fees`),
-        axios.get(`${API}/users?role=student`)
+        // قائمة الطلاب للمدير فقط؛ رفضها كان يُسقط تحميل رسوم الطالب نفسه
+        isAdmin ? axios.get(`${API}/users?role=student`) : { data: [] }
       ]);
       setFees(feesRes.data);
       setStudents(studentsRes.data);
@@ -465,7 +469,7 @@ const FeesManagement = () => {
                         >
                           <div className="flex-1">
                             <p className={`font-medium text-sm ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                              {getStudentName(fee.student_id)}
+                              {fee.student_name || getStudentName(fee.student_id)}
                             </p>
                             <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                               {fee.description}
@@ -523,6 +527,15 @@ const FeesManagement = () => {
       </div>
     </div>
   );
+};
+
+// الجوال: شاشة للمدير وشاشة للطالب، والوظائف نفسها
+const FeesManagement = () => {
+  const { user } = useAuth();
+  const isPhone = useIsPhone();
+  if (isPhone && user?.role === 'admin') return <FeesPhone />;
+  if (isPhone && user?.role === 'student') return <MyFeesPhone />;
+  return <FeesManagementDesktop />;
 };
 
 export default FeesManagement;

@@ -267,12 +267,9 @@ const ChatWidget = () => {
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto p-3">
-              {/* من يطّلع على هذه المحادثة */}
-              {active?.type !== 'admin_sheikh' && (
+              {active?.type === 'student_admin' && (
                 <p className={`text-[10px] text-center mb-2 px-2 py-1 rounded ${isDark ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>
-                  {active?.type === 'student_admin'
-                    ? 'محادثة خاصة بين الطالب والإدارة، ولا يراها المشرف'
-                    : 'محادثة بين الطالب ومشرفه، وتطّلع عليها الإدارة'}
+                  محادثة خاصة بين الطالب والإدارة، ولا يراها المشرف
                 </p>
               )}
               {messages.length === 0 ? (

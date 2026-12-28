@@ -12,10 +12,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { toast } from 'sonner';
 import { BookOpen, Plus, Edit, Trash2, Upload, FileText, Download, Eye, Calendar, Target, BookMarked } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
+import { useIsPhone } from '../hooks/useIsPhone';
+import CurriculumPhone from '../components/mobile/CurriculumPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const CurriculumManagement = () => {
+const CurriculumManagementDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [curricula, setCurricula] = useState([]);
@@ -281,7 +283,7 @@ const CurriculumManagement = () => {
                         عرض
                       </Button>
                     </div>
-                    {isAdmin && curr.type === 'manual' && (
+                    {isAdmin && !curr.pdf_filename && (
                       <div className="mt-3 pt-3 border-t border-white/10">
                         <label className="cursor-pointer">
                           <input
@@ -491,6 +493,12 @@ const CurriculumManagement = () => {
       </Tabs>
     </div>
   );
+};
+
+const CurriculumManagement = () => {
+  const { user } = useAuth();
+  const isPhone = useIsPhone();
+  return isPhone && user?.role === 'sheikh' ? <CurriculumPhone /> : <CurriculumManagementDesktop />;
 };
 
 export default CurriculumManagement;

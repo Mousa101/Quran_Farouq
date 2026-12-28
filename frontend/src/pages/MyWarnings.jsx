@@ -8,6 +8,8 @@ import {
   AlertTriangle, ShieldCheck, Calendar, User, Bot, FileText, Filter
 } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
+import { useIsPhone } from '../hooks/useIsPhone';
+import WarningsPhone from '../components/mobile/WarningsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -20,7 +22,7 @@ const SEVERITY_STYLES = {
 
 const DEFAULT_STYLE = { badge: 'bg-orange-500/20 text-orange-400', border: 'border-orange-500/30', bg: 'bg-orange-500/10' };
 
-const MyWarnings = () => {
+const MyWarningsDesktop = () => {
   const { user } = useAuth();
   const { isDark } = useTheme();
   const [warnings, setWarnings] = useState([]);
@@ -208,5 +210,8 @@ const MyWarnings = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const MyWarnings = () => (useIsPhone() ? <WarningsPhone /> : <MyWarningsDesktop />);
 
 export default MyWarnings;

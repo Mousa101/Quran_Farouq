@@ -8,6 +8,9 @@ import { Table2, FileDown, ArrowUpNarrowWide, ArrowDownWideNarrow } from 'lucide
 import { SCHOOL_GRADES } from '../lib/constants';
 import { formatDate as fmtDate } from '../lib/utils';
 import { PRAYERS, formatMinutes } from '../lib/trackingWeek';
+import { useAuth } from '../context/AuthContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import StatsPhone from '../components/mobile/StatsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -54,7 +57,7 @@ const ADMIN_TEST_FILTERS = [
   ...[5, 10, 15, 20, 25, 30].map((n) => ({ key: String(n), label: `${n} جزءًا` })),
 ];
 
-const StudentStats = () => {
+const StudentStatsDesktop = () => {
   const { isDark } = useTheme();
   const [groups, setGroups] = useState([]);
   const [groupId, setGroupId] = useState('all');   // الفلتر الأول: المجموعة
@@ -82,6 +85,8 @@ const StudentStats = () => {
     const p = new URLSearchParams();
     if (groupId !== 'all') p.append('group_id', groupId);
     if (withStudent && studentId !== 'all') p.append('student_id', studentId);
+    if (withStudent && gradeFilter !== 'all') p.append('grade', gradeFilter);
+    if (withStudent && !Number.isNaN(parseFloat(minAverage))) p.append('min_average', parseFloat(minAverage));
     p.append('sort_by', sortBy);
     p.append('order', order);
     p.append('tracking_period', trackingPeriod);
@@ -337,6 +342,12 @@ const StudentStats = () => {
       </Card>
     </div>
   );
+};
+
+// المدير يراها ضمن صفحة «الإحصائيات»
+const StudentStats = () => {
+  const { user } = useAuth();
+  return useIsPhone() && user.role === 'sheikh' ? <StatsPhone /> : <StudentStatsDesktop />;
 };
 
 export default StudentStats;
