@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, ConfigDict, EmailStr
+from pydantic import BaseModel, Field, ConfigDict, EmailStr, field_validator
 from typing import Optional, List
 from datetime import datetime, timezone, date
 import uuid
@@ -221,8 +221,13 @@ class AdminSheikhUpdate(BaseModel):
     birth_date: Optional[str] = None
     join_date: Optional[str] = None
     specialization: Optional[str] = None
-    experience_years: Optional[str] = None
+    experience_years: Optional[int] = None
     profile_image: Optional[str] = None
+
+    @field_validator("experience_years", mode="before")
+    @classmethod
+    def _empty_years(cls, value):
+        return None if value == "" else value
 
 # Initial Assessment by Sheikh
 class InitialAssessment(BaseModel):

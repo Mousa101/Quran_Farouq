@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import { Navigate } from 'react-router-dom';
+import { useIsPhone } from '../hooks/useIsPhone';
 import { useTheme } from '../context/ThemeContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
@@ -12,7 +14,7 @@ import { TrendingUp, UserCheck, BookOpen, Trophy, BarChart3, Users, DollarSign, 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 // A1/A2/A3/A5/A7 - لوحة تحليلات المدير مع مرشّح موحّد (الفصل/المجموعة)
-const AdminAnalytics = () => {
+const AdminAnalyticsDesktop = () => {
   const { isDark } = useTheme();
   const [terms, setTerms] = useState([]);
   const [groups, setGroups] = useState([]);
@@ -60,7 +62,7 @@ const AdminAnalytics = () => {
       const [ts, tch, fin, jz] = await Promise.all([
         axios.get(`${API}/analytics/timeseries?${q()}`),
         axios.get(`${API}/reports/teachers${termQ}`),
-        axios.get(`${API}/reports/financial`),
+        axios.get(`${API}/reports/financial`).catch(() => ({ data: null })), // مدير مساعد بلا صلاحية الرسوم
         axios.get(`${API}/reports/juz-classification${groupId !== 'all' ? `?group_id=${groupId}` : ''}`),
       ]);
       setSeries(ts.data || { weeks: [], totals: {} });
@@ -254,5 +256,8 @@ const AdminAnalytics = () => {
     </div>
   );
 };
+
+// في الجوال ضمن «الإحصائيات»، والمالية في «الرسوم»
+const AdminAnalytics = () => (useIsPhone() ? <Navigate to="/statistics?view=weeks" replace /> : <AdminAnalyticsDesktop />);
 
 export default AdminAnalytics;

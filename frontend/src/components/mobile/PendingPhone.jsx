@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
-import { Check, CheckCircle2, ChevronLeft, Copy, Link2, Phone, Trash2, UserCheck } from 'lucide-react';
+import { Check, CheckCircle2, ChevronLeft, Copy, Link2, Phone, RefreshCw, Trash2, UserCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import { useSave } from '../../hooks/usePhonePage';
 import { usePolling } from '../../hooks/usePolling';
 import { countAr } from '../../lib/arabicCount';
+import { localPhone } from '../../lib/constants';
 import { isAssistant } from '../../lib/permissions';
 import { formatDate } from '../../lib/utils';
 import { LINKS } from '../RegistrationLinks';
@@ -32,13 +33,13 @@ const Info = ({ label, children }) => (children ? (
 ) : null);
 
 const PhoneInfo = ({ label, value }) => (value ? (
-  <a href={`tel:${value}`} data-testid="pending-call" className="min-h-[52px] px-4 py-2.5 flex items-center justify-between gap-4 active:bg-muted">
+  <a href={`tel:${localPhone(value)}`} data-testid="pending-call" className="min-h-[52px] px-4 py-2.5 flex items-center justify-between gap-4 active:bg-muted">
     <span className="text-sm text-muted-foreground shrink-0">{label}</span>
-    <span className="text-sm font-bold text-brand flex items-center gap-2"><Phone className="w-4 h-4" /><span dir="ltr">{value}</span></span>
+    <span className="text-sm font-bold text-brand flex items-center gap-2"><Phone className="w-4 h-4" /><span dir="ltr">{localPhone(value)}</span></span>
   </a>
 ) : null);
 
-const RequestSheet = ({ request: u, open, onClose, canActivate, onActivate, onReject }) => (u ? (
+const RequestSheet = ({ request: u, open, onClose, canActivate, onActivate, onReject, busy, onNewCode }) => (u ? (
   <Sheet open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
     <SheetContent side="bottom" dir="rtl" data-testid="pending-sheet" className={sheetClass}>
       <header className="px-4 pt-4 pb-3 pl-14">
@@ -47,10 +48,18 @@ const RequestSheet = ({ request: u, open, onClose, canActivate, onActivate, onRe
       </header>
       <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4 space-y-3">
         <section className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-center">
+          {u.code_stopped ? (
+            <div data-testid="pending-stopped">
+              <p className={`font-bold ${AMBER}`}>توقف رمز التفعيل</p>
+              <p className="mt-1 text-sm leading-6 text-muted-foreground">كُتب خطأً 5 مرات. {canActivate ? 'أعطه رمزًا جديدًا، أو فعّل حسابه من الزر أدناه.' : 'المدير وحده يعطيه رمزًا جديدًا.'}</p>
+              {canActivate && <button type="button" onClick={onNewCode} disabled={busy} data-testid="pending-new-code" className="mt-3 w-full h-12 rounded-xl border border-border bg-card text-foreground font-bold flex items-center justify-center gap-2 active:bg-muted disabled:opacity-40"><RefreshCw className={`w-5 h-5 ${busy ? 'animate-spin' : ''}`} />رمز جديد</button>}
+            </div>
+          ) : (<>
           <p className="text-sm text-muted-foreground">رمز التفعيل</p>
           <p dir="ltr" className={`my-2 text-3xl font-bold tracking-[0.25em] ${AMBER}`} data-testid="pending-sheet-code">{u.activation_code}</p>
           <button type="button" onClick={() => copy(u.activation_code, 'نُسخ الرمز')} data-testid="pending-sheet-copy" className="w-full h-12 rounded-xl border border-border bg-card text-foreground font-bold flex items-center justify-center gap-2 active:bg-muted"><Copy className="w-5 h-5" />نسخ الرمز</button>
           <p className="mt-3 text-xs text-muted-foreground">{canActivate ? 'أرسله لصاحب الطلب ليفعّل حسابه بنفسه، أو فعّله أنت من الزر أدناه.' : 'أرسله لصاحب الطلب ليفعّل به حسابه.'}</p>
+          </>)}
         </section>
         <div className="rounded-2xl border border-border bg-background/40 divide-y divide-border overflow-hidden" data-testid="pending-info">
           <Info label="البريد"><span dir="ltr" className="break-all">{u.email}</span></Info>
@@ -148,6 +157,12 @@ const PendingPhone = () => {
     await axios.delete(`${API}/admin/pending-registrations/${last.id}`);
     toast.success('حُذف طلب التسجيل');
   }, 'لم يُحذف الطلب');
+  // تبقى النافذة مفتوحة لنسخ الرمز الجديد
+  const newCode = () => save(async () => {
+    await axios.post(`${API}/admin/pending-registrations/${last.id}/new-code`);
+    await load();
+    toast.success(`رمز جديد لـ ${last.name}`);
+  }, 'لم يُنشأ رمز جديد');
   const activate = () => run(async () => {
     const { data } = await axios.post(`${API}/admin/bulk/activate`, { user_ids: [last.id] });
     toast.success(`فُعّل حساب ${last.name}`, data.fees_created ? { description: `أُضيفت له رسوم ${countAr(data.fees_created, ['شهر واحد', 'شهرين', 'أشهر', 'شهرًا'])}` } : undefined);
@@ -188,11 +203,11 @@ const PendingPhone = () => {
                     <span className="block font-bold text-foreground leading-5">{u.name}</span>
                     <span className="block text-xs leading-6 text-muted-foreground">{ROLES[u.role]} · {formatDate(u.created_at)}</span>
                   </button>
-                  <button type="button" onClick={() => copy(u.activation_code, `نُسخ رمز ${u.name}`)} aria-label={`نسخ رمز تفعيل ${u.name}`} data-testid="pending-copy"
+                  {u.code_stopped ? <button type="button" onClick={() => open(u)} data-testid="pending-row-stopped" className={`h-12 px-3 rounded-xl border border-border text-sm font-bold shrink-0 active:bg-muted ${AMBER}`}>توقف الرمز</button> : <button type="button" onClick={() => copy(u.activation_code, `نُسخ رمز ${u.name}`)} aria-label={`نسخ رمز تفعيل ${u.name}`} data-testid="pending-copy"
                     className="h-12 px-3 rounded-xl border border-border flex items-center gap-2 shrink-0 active:bg-muted">
                     <span dir="ltr" className={`text-lg font-bold tracking-wider ${AMBER}`}>{u.activation_code}</span>
                     <Copy className="w-4 h-4 text-muted-foreground" />
-                  </button>
+                  </button>}
                 </li>
               ))}
             </ul>
@@ -201,7 +216,7 @@ const PendingPhone = () => {
       )}
 
       <RequestSheet request={current || last} open={!!current} onClose={() => setOpenId(null)}
-        canActivate={!((current || last)?.role === 'admin' && isAssistant(user))} onActivate={() => setConfirming('activate')} onReject={() => setConfirming('reject')} />
+        canActivate={!((current || last)?.role === 'admin' && isAssistant(user))} onActivate={() => setConfirming('activate')} onReject={() => setConfirming('reject')} busy={busy} onNewCode={newCode} />
       <LinksSheet open={linksOpen} onClose={() => setLinksOpen(false)} />
       <ConfirmSheet calm open={confirming === 'activate'} busy={busy} title={`تفعيل حساب «${last?.name || ''}»؟`} action="تفعيل" onConfirm={activate} onClose={() => setConfirming('')}
         description={last?.role === 'admin' ? 'يدخل فورًا بلا رمز، وبكل صلاحيات المدير.' : last?.role === 'sheikh' ? 'يدخل فورًا بلا رمز، ويصله إشعار بالتفعيل.' : 'يدخل فورًا بلا رمز، وتُضاف له رسوم السنة الحالية كلها (من شهر 1) إن كانت الإضافة التلقائية مفعّلة في إعدادات الرسوم.'} />

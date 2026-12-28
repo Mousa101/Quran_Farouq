@@ -8,7 +8,6 @@ import { Table2, FileDown, ArrowUpNarrowWide, ArrowDownWideNarrow } from 'lucide
 import { SCHOOL_GRADES } from '../lib/constants';
 import { formatDate as fmtDate } from '../lib/utils';
 import { PRAYERS, formatMinutes } from '../lib/trackingWeek';
-import { useAuth } from '../context/AuthContext';
 import { useIsPhone } from '../hooks/useIsPhone';
 import StatsPhone from '../components/mobile/StatsPhone';
 
@@ -345,9 +344,6 @@ const StudentStatsDesktop = () => {
 };
 
 // المدير يراها ضمن صفحة «الإحصائيات»
-const StudentStats = () => {
-  const { user } = useAuth();
-  return useIsPhone() && user.role === 'sheikh' ? <StatsPhone /> : <StudentStatsDesktop />;
-};
+const StudentStats = () => (useIsPhone() ? <StatsPhone /> : <StudentStatsDesktop />);
 
 export default StudentStats;

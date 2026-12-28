@@ -59,6 +59,18 @@ const PendingStudentsDesktop = () => {
     }
   };
 
+  // الرمز يتوقف بعد 5 محاولات خاطئة
+  const newCode = async (user) => {
+    try {
+      const { data } = await axios.post(`${API}/admin/pending-registrations/${user.id}/new-code`);
+      toast.success(`رمز جديد لـ ${user.name}`);
+      setSelectedUser((u) => (u ? { ...u, activation_code: data.activation_code, code_stopped: false } : u));
+      fetchPendingRegistrations();
+    } catch (error) {
+      toast.error(error.response?.data?.detail || 'لم يُنشأ رمز جديد');
+    }
+  };
+
   const formatDate = (dateStr) => fmtDate(dateStr);
 
   const getRoleInfo = (role) => {
@@ -158,10 +170,12 @@ const PendingStudentsDesktop = () => {
                       <div className="bg-slate-800/50 rounded-xl p-2 md:p-3 border border-amber-500/30">
                         <p className="text-[10px] md:text-xs text-slate-400 mb-0.5">رمز التفعيل:</p>
                         <div className="flex items-center gap-1">
+                          {user.code_stopped ? <Button size="sm" variant="ghost" className="h-8 text-amber-400" onClick={(e) => { e.stopPropagation(); newCode(user); }}>توقف، أنشئ رمزًا جديدًا</Button> : <>
                           <span className="text-lg md:text-2xl font-mono font-bold text-amber-400 tracking-widest">{user.activation_code}</span>
                           <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-slate-400" onClick={(e) => { e.stopPropagation(); copyToClipboard(user.activation_code); }}>
                             <Copy className="w-3 h-3" />
                           </Button>
+                          </>}
                         </div>
                       </div>
                       <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10" title="رفض الطلب" onClick={(e) => { e.stopPropagation(); rejectRegistration(user); }}>
@@ -193,12 +207,12 @@ const PendingStudentsDesktop = () => {
               </div>
               <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-center">
                 <p className="text-sm text-amber-300 mb-2">رمز التفعيل</p>
-                <div className="flex items-center justify-center gap-3">
+                {selectedUser.code_stopped ? <Button size="sm" variant="outline" className="border-amber-500/50 text-amber-400" onClick={() => newCode(selectedUser)}>توقف بعد 5 محاولات خاطئة، أنشئ رمزًا جديدًا</Button> : <div className="flex items-center justify-center gap-3">
                   <span className="text-3xl font-mono font-bold text-amber-400 tracking-[0.3em]">{selectedUser.activation_code}</span>
                   <Button size="sm" variant="outline" className="border-amber-500/50 text-amber-400" onClick={() => copyToClipboard(selectedUser.activation_code)}>
                     <Copy className="w-4 h-4 ml-1" />نسخ
                   </Button>
-                </div>
+                </div>}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-3 rounded-lg bg-slate-800/50">

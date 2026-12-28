@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import { DRAFT_PREFIX } from '../lib/constants';
 import { usePolling } from './usePolling';
 
 // أدوات صفحات الجوال: بيانات تُعرض فورًا عند الرجوع، وتصفية محفوظة، ونافذة مفتوحة في الرابط
@@ -46,18 +47,42 @@ export const useOpenItem = (param) => {
   return [params.get(param), open, close];
 };
 
-// تنفيذ حفظ: busy أثناءه، ورسالة الخادم عند الفشل (أو fallback). يرجع true عند النجاح
-export const useSave = () => {
+// تنفيذ حفظ: busy أثناءه، ورسالة الخادم عند الفشل (أو fallback). يرجع true عند النجاح. النقرة الثانية قبل انتهائه لا تحفظ مرتين.
+// many: لقائمة يُحفظ فيها أكثر من صف في وقت واحد
+export const useSave = ({ many = false } = {}) => {
   const [busy, setBusy] = useState(false);
+  const running = useRef(false);
   const save = async (action, fallback) => {
+    if (running.current && !many) return false;
+    running.current = true;
     setBusy(true);
     try { await action(); return true; } catch (e) {
       const detail = e.response?.data?.detail;
       toast.error(typeof detail === 'string' ? detail : `${fallback}. تأكد من الاتصال بالإنترنت`);
       return false;
-    } finally { setBusy(false); }
+    } finally { running.current = false; setBusy(false); }
   };
   return [busy, save];
+};
+
+// نص طويل يُكتب في نافذة: يبقى في الجهاز إن أُغلقت أو أُغلق التطبيق، حتى يُحفظ أو يُترك أو يُسجَّل الخروج.
+// يرجع [النص، تغييره، هل هو مسودة قديمة، تركها]
+export const useDraft = (name, saved, open) => {
+  const key = DRAFT_PREFIX + name;
+  const [text, setText] = useState(saved);
+  const [old, setOld] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const kept = localStorage.getItem(key);
+    setText(kept ?? saved);
+    setOld(kept !== null && kept !== saved);
+  }, [open, key]);
+  const write = (value) => {
+    setText(value);
+    try { if (value === saved) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* الذاكرة ممتلئة: يبقى النص في النافذة */ }
+  };
+  const drop = () => { localStorage.removeItem(key); setText(saved); setOld(false); };
+  return [text, write, old, drop];
 };
 
 // يبقى آخر عنصر ظاهرًا أثناء حركة إغلاق نافذته

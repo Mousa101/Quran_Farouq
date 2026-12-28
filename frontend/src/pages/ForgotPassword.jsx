@@ -3,8 +3,10 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../co
 import { Button } from '../components/ui/button';
 import { KeyRound, ArrowRight, Phone, Mail, MessageCircle } from 'lucide-react';
 import { lastLoginPath } from '../lib/authRoutes';
+import { useIsPhone } from '../hooks/useIsPhone';
+import ForgotPhone from '../components/mobile/ForgotPhone';
 
-const ForgotPassword = () => {
+const ForgotDesktop = () => {
   return (
     <div className="min-h-screen bg-background pattern-overlay flex items-center justify-center p-4">
       <Card className="w-full max-w-md glass-card animate-fadeIn">
@@ -90,5 +92,7 @@ const ForgotPassword = () => {
     </div>
   );
 };
+
+const ForgotPassword = () => (useIsPhone() ? <ForgotPhone /> : <ForgotDesktop />);
 
 export default ForgotPassword;

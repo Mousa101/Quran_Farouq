@@ -5,6 +5,7 @@ import { FileText, MoreVertical, Plus, SlidersHorizontal, Tags, X } from 'lucide
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import { useLiveData } from '../../hooks/useLiveData';
+import { useLast, useOpenItem } from '../../hooks/usePhonePage';
 import { useTasks } from '../../hooks/useTasks';
 import { TASK_STATUS } from '../../lib/tasks';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
@@ -34,8 +35,7 @@ const TasksPhone = () => {
   const [category, setCategory] = useState('');
   const [sheet, setSheet] = useState(null); // filter | form | categories
   const [editing, setEditing] = useState(null);
-  const [openId, setOpenId] = useState(null);
-  const [last, setLast] = useState(null); // تبقى المهمة ظاهرة أثناء إغلاق نافذتها
+  const [openId, openTask, closeTask] = useOpenItem('open'); // ومحضر الاجتماع يفتح المهمة من الرابط نفسه
   const [doomed, setDoomed] = useState(null);
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -47,13 +47,15 @@ const TasksPhone = () => {
     loadCategories();
   }, [loadCategories]);
 
+  const current = tasks?.find((t) => t.id === openId);
+  const last = useLast(current); // تبقى المهمة ظاهرة أثناء إغلاق نافذتها
+
   if (!tasks) return <TasksLoading failed={failed} onRetry={reload} />;
 
   const isMine = (t) => !t.assignee_id || t.assignee_id === user.id;
   const byPerson = (t) => !assignee || (assignee === 'me' ? isMine(t) : assignee === 'sheikhs' ? sheikhs.some((s) => s.id === t.assignee_id) : t.assignee_id === assignee);
   const inScope = tasks.filter((t) => byPerson(t) && (!category || t.category_id === category));
   const list = inScope.filter(VIEWS[view]?.of || ((t) => !view || t.status === view));
-  const current = tasks.find((t) => t.id === openId);
 
   const chips = [
     ['todo', 'in_progress'].includes(view) && ['view', TASK_STATUS[view].label, () => setView('open')],
@@ -61,9 +63,7 @@ const TasksPhone = () => {
     category && ['category', categories.find((c) => c.id === category)?.name || 'تصنيف', () => setCategory('')],
   ].filter(Boolean);
 
-  const open = (t) => { setLast(t); setOpenId(t.id); };
-  const closeTask = () => { if (current) setLast(current); setOpenId(null); };
-  const edit = (t) => { closeTask(); setEditing(t); setSheet('form'); };
+  const edit = (t) => { setEditing(t); setSheet('form'); };
   const askDelete = (t) => { setDoomed(t); setConfirming(true); };
 
   const check = async (t) => {
@@ -78,7 +78,7 @@ const TasksPhone = () => {
       await axios.delete(`${API}/tasks/${doomed.id}`);
       toast.success('حُذفت المهمة');
       setConfirming(false);
-      setOpenId(null);
+      closeTask();
       reload();
       loadCategories();
     } catch (e) { toast.error(e.response?.data?.detail || 'لم تُحذف المهمة. تأكد من الاتصال بالإنترنت'); } finally { setDeleting(false); }
@@ -113,11 +113,11 @@ const TasksPhone = () => {
 
       {list.length === 0 ? <TasksEmpty text={chips.length ? 'لا توجد مهام بهذه التصفية' : EMPTY_TEXT[view] || 'لا توجد مهام'} /> : (
         <ul className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">
-          {list.map((t) => <TaskRow key={t.id} task={t} onCheck={check} onOpen={open} />)}
+          {list.map((t) => <TaskRow key={t.id} task={t} onCheck={check} onOpen={(task) => openTask(task.id)} />)}
         </ul>
       )}
 
-      <TaskSheet task={current || last} open={!!current} onClose={closeTask} onStatus={setStatus} onEdit={edit} onDelete={askDelete} />
+      <TaskSheet task={last} open={!!current} onClose={closeTask} onStatus={setStatus} onEdit={edit} onDelete={askDelete} />
       <TaskForm open={sheet === 'form'} task={editing} onClose={() => setSheet(null)} onSaved={() => { setSheet(null); reload(); loadCategories(); }} sheikhs={sheikhs} categories={categories} meetings={meetings} />
       <TaskCategories open={sheet === 'categories'} categories={categories} onClose={() => setSheet(null)}
         onChanged={(removed) => { if (removed && removed === category) setCategory(''); loadCategories(); reload(); }}

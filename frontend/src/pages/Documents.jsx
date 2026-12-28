@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
@@ -11,45 +11,18 @@ import {
   Heading1, Heading2, Pilcrow, Loader2, RemoveFormatting, Table2, ListChecks, IndentIncrease, IndentDecrease,
   Minus, ImagePlus, Link2, Rows3, Columns3, X, Search,
 } from 'lucide-react';
+import DocumentsPhone from '../components/mobile/DocumentsPhone';
+import { DOC_CSS, FONT_SIZES, HIGHLIGHT, TEXT_COLORS, useDocEditor } from '../hooks/useDocEditor';
+import { useIsPhone } from '../hooks/useIsPhone';
 import { formatDate as fmtDate } from '../lib/utils';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-
-const TEXT_COLORS = ['#000000', '#dc2626', '#2563eb', '#059669', '#d97706', '#7c3aed'];
-
-// تنسيقات محتوى المستند (Tailwind يلغي تنسيق العناوين والقوائم افتراضيًا)
-const DOC_CSS = `
-.doc-page { font-family: 'Arial', 'Tahoma', sans-serif; font-size: 15px; line-height: 1.8; color: #111827; }
-.doc-page:focus { outline: none; }
-.doc-page h1 { font-size: 1.8em; font-weight: 700; margin: .6em 0 .3em; }
-.doc-page h2 { font-size: 1.4em; font-weight: 700; margin: .6em 0 .3em; }
-.doc-page h3 { font-size: 1.2em; font-weight: 700; margin: .5em 0 .25em; }
-.doc-page p { margin: 0 0 .5em; min-height: 1em; }
-.doc-page ul { list-style: disc; padding-inline-start: 1.6em; margin: .3em 0 .6em; }
-.doc-page ol { list-style: decimal; padding-inline-start: 1.6em; margin: .3em 0 .6em; }
-.doc-page table { border-collapse: collapse; margin: .6em 0; width: 100%; }
-.doc-page td, .doc-page th { border: 1px solid #9ca3af; padding: 4px 8px; vertical-align: top; }
-.doc-page img { max-width: 100%; height: auto; }
-.doc-page a { color: #2563eb; text-decoration: underline; }
-.doc-page blockquote { border-inline-start: 3px solid #d1d5db; padding-inline-start: .8em; color: #4b5563; }
-.doc-page hr { border: 0; border-top: 1px solid #9ca3af; margin: 1em 0; }
-.doc-page td:focus-within, .doc-page th:focus-within { outline: 2px solid #10b981; outline-offset: -2px; }
-.doc-page th { background: #f3f4f6; font-weight: 700; }
-.doc-page li.chk { cursor: pointer; }
-.doc-page font[size="1"] { font-size: 10px; } .doc-page font[size="2"] { font-size: 13px; }
-.doc-page font[size="3"] { font-size: 15px; } .doc-page font[size="4"] { font-size: 18px; }
-.doc-page font[size="5"] { font-size: 24px; } .doc-page font[size="6"] { font-size: 32px; }
-`;
-
-const FONT_SIZES = [['1', 'صغير جدًا'], ['2', 'صغير'], ['3', 'عادي'], ['4', 'متوسط'], ['5', 'كبير'], ['6', 'كبير جدًا']];
-const BOX = '☐';
-const CHECKED = '☑';
 
 // اختيار حجم الجدول بالمرور على شبكة (مثل Word)
 const TablePicker = ({ onPick, isDark }) => {
   const [hover, setHover] = useState([0, 0]);
   return (
-    <div className={`absolute z-20 top-full mt-1 right-0 p-2 rounded-lg shadow-xl border ${isDark ? 'bg-slate-800 border-white/10' : 'bg-white border-slate-200'}`}>
+    <div className={`absolute z-20 top-full mt-1 right-0 w-max p-2 rounded-lg shadow-xl border ${isDark ? 'bg-slate-800 border-white/10' : 'bg-white border-slate-200'}`}>
       <div className="grid grid-cols-8 gap-0.5" onMouseLeave={() => setHover([0, 0])}>
         {Array.from({ length: 64 }).map((_, i) => {
           const r = Math.floor(i / 8) + 1;
@@ -72,7 +45,7 @@ const TablePicker = ({ onPick, isDark }) => {
 const formatSize = (b) => (b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} م.ب` : `${Math.max(1, Math.round(b / 1024))} ك.ب`);
 
 // قسم المستندات: رفع ملفات Word وعرضها وتعديلها داخل الموقع بلا تنزيل
-const Documents = () => {
+const DocumentsDesktop = () => {
   const { isDark } = useTheme();
   const [docs, setDocs] = useState([]);
   const [search, setSearch] = useState('');
@@ -94,11 +67,9 @@ const Documents = () => {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileRef = useRef(null);
-  const editorRef = useRef(null);
   const imageRef = useRef(null);
-  const savedRange = useRef(null);
   const [showTablePicker, setShowTablePicker] = useState(false);
-  const [inTable, setInTable] = useState(false);
+  const { ref: editorRef, attach, at: { inTable }, fill, exec, undo, addRow, addColumn, deleteRow, deleteColumn, insertChecklist, toggleCheck, onKeyDown, onInput, ...editor } = useDocEditor(() => setDirty(true));
 
   const muted = isDark ? 'text-slate-400' : 'text-slate-500';
   const strong = isDark ? 'text-white' : 'text-slate-900';
@@ -146,7 +117,7 @@ const Documents = () => {
 
   // المحتوى يُكتب في المحرر مرة واحدة عند الفتح (المحرر غير متحكَّم به حتى لا يقفز المؤشر)
   useEffect(() => {
-    if (openDoc && editorRef.current) editorRef.current.innerHTML = openDoc.html || '<p></p>';
+    if (openDoc && editorRef.current) fill(openDoc.html);
   }, [openDoc?.id]);
 
   const upload = async (file) => {
@@ -174,16 +145,21 @@ const Documents = () => {
     } catch (e) { toast.error('فشل في إنشاء المستند'); }
   };
 
-  const save = useCallback(async () => {
+  // force: يُحفظ ولو عُدّل المستند من جهاز آخر بعد فتحه هنا
+  const save = async (force) => {
     if (!openDoc) return;
     if (!title.trim()) { toast.error('أدخل عنوان المستند'); return; }
     setSaving(true);
     try {
-      await axios.put(`${API}/documents/${openDoc.id}`, { title, html: editorRef.current?.innerHTML || '' });
+      const res = await axios.put(`${API}/documents/${openDoc.id}`, { title, html: editor.html(), base: force === true ? null : openDoc.updated_at });
+      setOpenDoc((d) => (d?.id === res.data.id ? { ...d, updated_at: res.data.updated_at } : d));
       setDirty(false);
       toast.success('تم حفظ المستند');
-    } catch (e) { toast.error(e.response?.data?.detail || 'فشل في الحفظ'); } finally { setSaving(false); }
-  }, [openDoc, title]);
+    } catch (e) {
+      if (e.response?.status === 409) { if (window.confirm(`${e.response.data.detail}. حفظ نسختك مكانه؟`)) await save(true); }
+      else toast.error(e.response?.data?.detail || 'فشل في الحفظ');
+    } finally { setSaving(false); }
+  };
 
   const closeDoc = () => {
     if (dirty && !window.confirm('هناك تعديلات غير محفوظة. الخروج بدون حفظ؟')) return;
@@ -215,208 +191,24 @@ const Documents = () => {
     } catch (e) { toast.error('فشل في التصدير'); }
   };
 
-  // أوامر التنسيق على النص المحدد داخل المحرر
-  const exec = (cmd, value = null) => {
-    editorRef.current?.focus();
-    document.execCommand('styleWithCSS', false, cmd === 'hiliteColor' || cmd === 'foreColor');
-    document.execCommand(cmd, false, value);
-    setDirty(true);
-  };
-
-  // ---- أدوات الجداول والقوائم (تعديل مباشر على عناصر المحرر) ----
-  const selectionNode = () => {
-    const sel = window.getSelection();
-    if (!sel?.rangeCount) return null;
-    const n = sel.getRangeAt(0).startContainer;
-    return editorRef.current?.contains(n) ? n : null;
-  };
-  const closestIn = (sel) => {
-    const n = selectionNode();
-    const el = n && (n.nodeType === 1 ? n : n.parentElement);
-    const found = el?.closest(sel);
-    return found && editorRef.current.contains(found) ? found : null;
-  };
-  const rememberRange = () => {
-    const sel = window.getSelection();
-    if (sel?.rangeCount && editorRef.current?.contains(sel.getRangeAt(0).startContainer)) savedRange.current = sel.getRangeAt(0).cloneRange();
-  };
-  const restoreRange = () => {
-    editorRef.current?.focus();
-    if (savedRange.current) {
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(savedRange.current);
-    }
-  };
-  const placeCaret = (el) => {
-    const r = document.createRange();
-    r.selectNodeContents(el);
-    r.collapse(true);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(r);
-  };
-  const changed = () => { setDirty(true); setInTable(!!closestIn('td,th')); };
-
-  const insertTable = (rows, cols) => {
-    setShowTablePicker(false);
-    restoreRange();
-    const head = `<tr>${Array.from({ length: cols }).map((_, i) => `<th>عنوان ${i + 1}</th>`).join('')}</tr>`;
-    const body = Array.from({ length: Math.max(rows - 1, 1) })
-      .map(() => `<tr>${Array.from({ length: cols }).map(() => '<td><br></td>').join('')}</tr>`).join('');
-    document.execCommand('insertHTML', false, `<table><thead>${head}</thead><tbody>${body}</tbody></table><p><br></p>`);
-    changed();
-  };
-
-  const addRow = (below) => {
-    const tr = closestIn('tr');
-    if (!tr) return;
-    const row = document.createElement('tr');
-    Array.from(tr.children).forEach(() => { const td = document.createElement('td'); td.innerHTML = '<br>'; row.appendChild(td); });
-    const inHead = tr.parentElement.tagName === 'THEAD';
-    if (inHead) {
-      const tbody = tr.closest('table').querySelector('tbody') || tr.closest('table').appendChild(document.createElement('tbody'));
-      tbody.insertBefore(row, tbody.firstChild);
-    } else tr.parentElement.insertBefore(row, below ? tr.nextSibling : tr);
-    placeCaret(row.firstChild);
-    changed();
-  };
-
-  const addColumn = (after) => {
-    const cell = closestIn('td,th');
-    if (!cell) return;
-    const idx = Array.from(cell.parentElement.children).indexOf(cell);
-    cell.closest('table').querySelectorAll('tr').forEach((tr) => {
-      const isHead = tr.parentElement.tagName === 'THEAD';
-      const c = document.createElement(isHead ? 'th' : 'td');
-      c.innerHTML = isHead ? 'عنوان' : '<br>';
-      const ref = tr.children[after ? idx + 1 : idx] || null;
-      tr.insertBefore(c, ref);
-    });
-    changed();
-  };
-
-  const deleteRow = () => {
-    const tr = closestIn('tr');
-    if (!tr) return;
-    const table = tr.closest('table');
-    tr.remove();
-    if (!table.querySelector('tr')) table.remove();
-    changed();
-  };
-
-  const deleteColumn = () => {
-    const cell = closestIn('td,th');
-    if (!cell) return;
-    const idx = Array.from(cell.parentElement.children).indexOf(cell);
-    const table = cell.closest('table');
-    table.querySelectorAll('tr').forEach((tr) => tr.children[idx]?.remove());
-    if (!table.querySelector('td,th')) table.remove();
-    changed();
-  };
-
-  const deleteTable = () => {
-    const table = closestIn('table');
-    if (table && window.confirm('حذف الجدول كاملًا؟')) { table.remove(); changed(); }
-  };
-
-  // قائمة مهام: عناصر تبدأ بمربع ☐ يتحول إلى ☑ بالنقر عليه
-  const insertChecklist = () => {
-    editorRef.current?.focus();
-    const sel = window.getSelection().toString().trim();
-    const items = (sel ? sel.split('\n').filter(Boolean) : ['مهمة']).map((t) => `<li class="chk">${BOX} ${t}</li>`).join('');
-    document.execCommand('insertHTML', false, `<ul data-new-chk="1" style="list-style:none;padding-inline-start:0">${items}</ul><p><br></p>`);
-    // وضع المؤشر في آخر عنصر من القائمة الجديدة ليبدأ الكتابة فيها مباشرة
-    const ul = editorRef.current?.querySelector('ul[data-new-chk]');
-    if (ul) {
-      ul.removeAttribute('data-new-chk');
-      const last = ul.lastElementChild;
-      const r = document.createRange();
-      r.selectNodeContents(last);
-      r.collapse(false);
-      const s = window.getSelection();
-      s.removeAllRanges();
-      s.addRange(r);
-    }
-    changed();
-  };
-
-  const onEditorClick = (e) => {
-    const li = e.target.closest?.('li');
-    if (!li || !editorRef.current.contains(li)) { changed(); return; }
-    const text = li.firstChild;
-    if (text?.nodeType === 3 && (text.data.startsWith(BOX) || text.data.startsWith(CHECKED))) {
-      // النقر قرب بداية السطر (على المربع) يبدّل الحالة
-      const rect = li.getBoundingClientRect();
-      if (Math.abs(e.clientX - rect.right) < 24) {
-        const done = text.data.startsWith(BOX);
-        text.data = (done ? CHECKED : BOX) + text.data.slice(1);
-        li.style.textDecoration = done ? 'line-through' : '';
-        li.style.color = done ? '#6b7280' : '';
-        setDirty(true);
-      }
-    }
-    changed();
-  };
+  const insertTable = (rows, cols) => { setShowTablePicker(false); editor.insertTable(rows, cols); };
+  const deleteTable = () => { if (window.confirm('حذف الجدول كاملًا؟')) editor.deleteTable(); };
 
   const insertImage = (file) => {
     if (!file) return;
     if (!file.type.startsWith('image/')) { toast.error('اختر صورة'); return; }
     if (file.size > 3 * 1024 * 1024) { toast.error('حجم الصورة أكبر من 3 ميغابايت'); return; }
     const reader = new FileReader();
-    reader.onload = () => {
-      restoreRange();
-      document.execCommand('insertImage', false, reader.result);
-      changed();
-    };
+    reader.onload = () => editor.insertImage(reader.result);
     reader.readAsDataURL(file);
     if (imageRef.current) imageRef.current.value = '';
   };
 
   const insertLink = () => {
-    rememberRange();
     const url = window.prompt('رابط الصفحة (يبدأ بـ https://)');
     if (!url) return;
     if (!/^https?:\/\//i.test(url)) { toast.error('الرابط يجب أن يبدأ بـ http:// أو https://'); return; }
-    restoreRange();
-    if (window.getSelection().toString()) document.execCommand('createLink', false, url);
-    else document.execCommand('insertHTML', false, `<a href="${url.replace(/"/g, '%22')}">${url.replace(/</g, '&lt;')}</a>`);
-    changed();
-  };
-
-  const onKeyDown = (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
-    // Tab داخل الجدول: الانتقال للخلية التالية، وفي آخر خلية يُضاف صف
-    if (e.key === 'Tab') {
-      const cell = closestIn('td,th');
-      if (cell) {
-        e.preventDefault();
-        const cells = Array.from(cell.closest('table').querySelectorAll('td,th'));
-        const next = cells[cells.indexOf(cell) + (e.shiftKey ? -1 : 1)];
-        if (next) placeCaret(next);
-        else if (!e.shiftKey) addRow(true);
-      } else {
-        e.preventDefault();
-        exec(e.shiftKey ? 'outdent' : 'indent');
-      }
-    }
-    // Enter في عنصر قائمة مهام: العنصر الجديد يبدأ بمربع فارغ
-    if (e.key === 'Enter' && !e.shiftKey) {
-      const li = closestIn('li.chk');
-      if (li) {
-        e.preventDefault();
-        if (li.textContent.replace(/[☐☑]/g, '').trim() === '') {
-          const p = document.createElement('p'); p.innerHTML = '<br>';
-          li.parentElement.after(p); li.remove(); placeCaret(p);
-        } else {
-          const n = document.createElement('li'); n.className = 'chk'; n.textContent = `${BOX} `;
-          li.after(n);
-          const r = document.createRange(); r.setStart(n.firstChild, 2); r.collapse(true);
-          const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
-        }
-        changed();
-      }
-    }
+    editor.insertLink(url);
   };
 
   const tool = (Icon, label, onClick, active) => (
@@ -447,7 +239,7 @@ const Documents = () => {
             </div>
 
             <div className={`sticky top-0 z-10 flex flex-wrap items-center gap-0.5 p-1.5 rounded-lg border ${isDark ? 'bg-slate-800 border-white/10' : 'bg-slate-50 border-slate-200'}`}>
-              {tool(Undo2, 'تراجع', () => exec('undo'))}
+              {tool(Undo2, 'تراجع', undo)}
               {tool(Redo2, 'إعادة', () => exec('redo'))}
               {sep('s1')}
               {tool(Heading1, 'عنوان رئيسي', () => exec('formatBlock', 'H1'))}
@@ -458,11 +250,11 @@ const Documents = () => {
               {tool(Italic, 'مائل (Ctrl+I)', () => exec('italic'))}
               {tool(Underline, 'تسطير (Ctrl+U)', () => exec('underline'))}
               {tool(Strikethrough, 'يتوسطه خط', () => exec('strikeThrough'))}
-              {tool(Highlighter, 'تظليل', () => exec('hiliteColor', '#fde047'))}
+              {tool(Highlighter, 'تظليل', () => exec('hiliteColor', HIGHLIGHT))}
               {tool(RemoveFormatting, 'إزالة التنسيق', () => exec('removeFormat'))}
               {sep('s3')}
               <span className={`text-xs px-1 ${muted}`}>اللون</span>
-              {TEXT_COLORS.map((c) => (
+              {TEXT_COLORS.map(([c]) => (
                 <button key={c} type="button" title="لون النص" aria-label={`لون ${c}`}
                   onMouseDown={(e) => e.preventDefault()} onClick={() => exec('foreColor', c)}
                   className="w-5 h-5 rounded-full border border-white/40" style={{ background: c }} />
@@ -477,8 +269,7 @@ const Documents = () => {
               {tool(AlignJustify, 'ضبط', () => exec('justifyFull'))}
               {sep('s6')}
               <select title="حجم الخط" aria-label="حجم الخط" defaultValue=""
-                onMouseDown={rememberRange}
-                onChange={(e) => { restoreRange(); exec('fontSize', e.target.value); e.target.value = ''; }}
+                onChange={(e) => { exec('fontSize', e.target.value); e.target.value = ''; }}
                 className={`text-xs rounded border px-1 py-1 ${isDark ? 'bg-slate-700 border-white/10 text-slate-200' : 'bg-white border-slate-300'}`}>
                 <option value="" disabled>حجم الخط</option>
                 {FONT_SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -488,11 +279,11 @@ const Documents = () => {
               {sep('s7')}
               {tool(ListChecks, 'قائمة مهام (☐ تُعلَّم بالنقر)', insertChecklist)}
               <span className="relative">
-                {tool(Table2, 'إدراج جدول', () => { rememberRange(); setShowTablePicker((v) => !v); }, showTablePicker)}
+                {tool(Table2, 'إدراج جدول', () => setShowTablePicker((v) => !v), showTablePicker)}
                 {showTablePicker && <TablePicker isDark={isDark} onPick={insertTable} />}
               </span>
               {tool(Minus, 'خط فاصل', () => exec('insertHorizontalRule'))}
-              {tool(ImagePlus, 'إدراج صورة', () => { rememberRange(); imageRef.current?.click(); })}
+              {tool(ImagePlus, 'إدراج صورة', () => imageRef.current?.click())}
               {tool(Link2, 'إدراج رابط', insertLink)}
               <input ref={imageRef} type="file" accept="image/*" className="hidden" onChange={(e) => insertImage(e.target.files?.[0])} />
             </div>
@@ -526,15 +317,16 @@ const Documents = () => {
         {/* الصفحة: خلفية بيضاء كورقة Word في الوضعين */}
         <div className={`rounded-xl p-3 md:p-8 ${isDark ? 'bg-slate-800/40' : 'bg-slate-100'}`}>
           <div
-            ref={editorRef}
+            ref={attach}
             dir="rtl"
             contentEditable
             suppressContentEditableWarning
-            onInput={() => setDirty(true)}
-            onKeyDown={onKeyDown}
-            onKeyUp={() => setInTable(!!closestIn('td,th'))}
-            onClick={onEditorClick}
-            onBlur={rememberRange}
+            onInput={onInput}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
+              onKeyDown(e);
+            }}
+            onClick={(e) => toggleCheck(e.target, e.clientX)}
             className="doc-page mx-auto bg-white shadow-lg rounded-sm max-w-[816px] min-h-[1000px] p-6 md:p-16"
           />
         </div>
@@ -606,5 +398,7 @@ const Documents = () => {
     </div>
   );
 };
+
+const Documents = () => (useIsPhone() ? <DocumentsPhone /> : <DocumentsDesktop />);
 
 export default Documents;

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../../context/AuthContext';
 import { useShell } from '../../context/ShellContext';
@@ -20,6 +20,7 @@ const Chats = () => {
   const { refreshChatUnread } = useShell();
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const { state } = useLocation(); // name: اسم الطالب من الصفحة التي فتحت محادثته، فقد تكون جديدة
   const [conversations, setConversations] = useState(() => cache.get(user.id));
   const [failed, setFailed] = useState(false);
 
@@ -44,7 +45,7 @@ const Chats = () => {
       <div inert={!!target}>
         <ChatList conversations={conversations} failed={failed} role={user.role} onRetry={load} onOpen={(c) => navigate(`/chat?${convoQuery(c)}`)} />
       </div>
-      {target && <ChatRoom key={convoQuery(target)} convo={{ ...known, ...target }} onBack={back} onDeleted={() => { refreshChatUnread(); back(); }} />}
+      {target && <ChatRoom key={convoQuery(target)} convo={{ student_name: state?.name, ...known, ...target }} onBack={back} onDeleted={() => { refreshChatUnread(); back(); }} />}
     </>
   );
 };

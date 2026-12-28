@@ -8,7 +8,11 @@ import { BookOpen, Mail, Lock, User, Loader2, Phone, Calendar, School, Home, Che
 import { toast } from 'sonner';
 import axios from 'axios';
 import { loginPathFor } from '../lib/authRoutes';
-import { MOSQUES, MOSQUE_OTHER, SCHOOL_GRADES, EMAIL_DOMAIN, emailLocalPart, buildEmail, PHONE_PLACEHOLDER, normalizePhone, phoneError } from '../lib/constants';
+import { readImageFile } from '../lib/avatar';
+import { useIsPhone } from '../hooks/useIsPhone';
+import RegisterPhone from '../components/mobile/RegisterPhone';
+import CodeTries, { triesFrom } from '../components/CodeTries';
+import { SCHOOL_GRADES, EMAIL_DOMAIN, emailLocalPart, buildEmail, PHONE_PLACEHOLDER, latinDigits, normalizePhone, phoneError } from '../lib/constants';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -19,16 +23,16 @@ const ROLE_PAGES = {
   admin: { label: 'مدير', icon: Shield, title: 'تسجيل مدير جديد', description: 'التسجيل مديرًا للمركز' },
 };
 
-const Register = ({ role = 'student' }) => {
+const RegisterDesktop = ({ role }) => {
   const navigate = useNavigate();
   const [step, setStep] = useState(1); // 1: Registration, 2: Waiting/Activation
   const [loading, setLoading] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState('');
   const [activationCode, setActivationCode] = useState('');
+  const [tries, setTries] = useState(null);
   const selectedRole = ROLE_PAGES[role] ? role : 'student';
   const rolePage = ROLE_PAGES[selectedRole];
-  const [mosqueOther, setMosqueOther] = useState(false); // #5 هل اختار "أخرى" لكتابة اسم مسجده
   const [showPassword, setShowPassword] = useState(false); // إظهار/إخفاء كلمة المرور
   const fileInputRef = useRef(null);
   const [imagePreview, setImagePreview] = useState(null);
@@ -77,22 +81,13 @@ const Register = ({ role = 'student' }) => {
     setUploadingImage(true);
 
     try {
-      // تحويل الصورة إلى base64
-      const reader = new FileReader();
-      reader.onload = async (event) => {
-        const base64 = event.target.result;
-        setImagePreview(base64);
-        setFormData(prev => ({ ...prev, profileImage: base64 }));
-        setUploadingImage(false);
-        toast.success('تم تحميل الصورة بنجاح');
-      };
-      reader.onerror = () => {
-        toast.error('فشل في قراءة الصورة');
-        setUploadingImage(false);
-      };
-      reader.readAsDataURL(file);
+      const base64 = await readImageFile(file); // مصغّرة
+      setImagePreview(base64);
+      setFormData(prev => ({ ...prev, profileImage: base64 }));
+      toast.success('تم تحميل الصورة بنجاح');
     } catch (error) {
-      toast.error('فشل في تحميل الصورة');
+      toast.error('فشل في قراءة الصورة');
+    } finally {
       setUploadingImage(false);
     }
   };
@@ -206,6 +201,7 @@ const Register = ({ role = 'student' }) => {
       // Handle error - detail might be string or object
       const detail = error.response?.data?.detail;
       let errorMessage = 'رمز التفعيل غير صحيح';
+      setTries(triesFrom(error));
       
       if (typeof detail === 'string') {
         errorMessage = detail;
@@ -252,10 +248,11 @@ const Register = ({ role = 'student' }) => {
                   type="text"
                   placeholder="أدخل الرمز المكوّن من 6 أرقام"
                   value={activationCode}
-                  onChange={(e) => setActivationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  onChange={(e) => setActivationCode(latinDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
                   className="text-center text-2xl tracking-[0.5em] bg-slate-800 border-emerald-500/50 text-white h-14"
                   maxLength={6}
                 />
+                <CodeTries tries={tries} />
               </div>
               
               <Button
@@ -485,47 +482,14 @@ const Register = ({ role = 'student' }) => {
                     <Home className="w-3 h-3" />
                     المسجد
                   </Label>
-                  {/* المشرف/المدير يكتب اسم المسجد يدويًا؛ الطالب يختار من القائمة */}
-                  {selectedRole === 'student' ? (
-                    <>
-                      <select
-                        value={mosqueOther ? MOSQUE_OTHER : formData.mosqueName}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val === MOSQUE_OTHER) {
-                            setMosqueOther(true);
-                            handleChange('mosqueName', '');
-                          } else {
-                            setMosqueOther(false);
-                            handleChange('mosqueName', val);
-                          }
-                        }}
-                        className="h-8 text-xs bg-slate-800/50 border border-slate-700 text-white rounded-md w-full px-2"
-                      >
-                        <option value="">اختر المسجد</option>
-                        {MOSQUES.map((m) => (
-                          <option key={m} value={m}>{m}</option>
-                        ))}
-                      </select>
-                      {mosqueOther && (
-                        <Input
-                          type="text"
-                          placeholder="اكتب اسم مسجدك"
-                          value={formData.mosqueName}
-                          onChange={(e) => handleChange('mosqueName', e.target.value)}
-                          className="h-8 text-xs bg-slate-800/50 border-slate-700 text-white mt-1"
-                        />
-                      )}
-                    </>
-                  ) : (
-                    <Input
-                      type="text"
-                      placeholder="اكتب اسم المسجد"
-                      value={formData.mosqueName}
-                      onChange={(e) => handleChange('mosqueName', e.target.value)}
-                      className="h-8 text-xs bg-slate-800/50 border-slate-700 text-white"
-                    />
-                  )}
+                  <Input
+                    type="text"
+                    placeholder="اكتب اسم المسجد"
+                    value={formData.mosqueName}
+                    onChange={(e) => handleChange('mosqueName', e.target.value)}
+                    autoComplete="off"
+                    className="h-8 text-xs bg-slate-800/50 border-slate-700 text-white"
+                  />
                 </div>
                 {/* المدرسة للطلاب فقط */}
                 {selectedRole === 'student' && (
@@ -715,5 +679,7 @@ const Register = ({ role = 'student' }) => {
     </div>
   );
 };
+
+const Register = ({ role = 'student' }) => (useIsPhone() ? <RegisterPhone role={role} /> : <RegisterDesktop role={role} />);
 
 export default Register;

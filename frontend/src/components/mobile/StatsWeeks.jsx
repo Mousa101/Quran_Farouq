@@ -19,6 +19,7 @@ const get = (path, params) => axios.get(`${API}${path}`, { params }).then((r) =>
 
 const SHOWN = 10; // أسابيع الرسم
 const recitationsText = (n) => (n ? countAr(n, ['تسميع واحد', 'تسميعان', 'تسميعات', 'تسميعًا']) : 'لا تسميع');
+const pointsText = (n) => countAr(n, ['نقطة واحدة', 'نقطتان', 'نقاط', 'نقطة']);
 const students = (n) => countAr(n, ['طالب واحد', 'طالبين', 'طلاب', 'طالبًا']);
 const rate = (w) => (w?.attendance_total ? Math.round((w.attendance_present / w.attendance_total) * 100) : null);
 
@@ -27,10 +28,11 @@ const MEASURES = {
   attendance: { label: 'الحضور', value: rate, max: 100, text: (w) => (rate(w) === null ? 'لم يُسجَّل حضور' : `${rate(w)}%`), more: (w) => rate(w) !== null && `حضر ${w.attendance_present} من ${w.attendance_total}` },
   pages: { label: 'الحفظ', value: (w) => w?.new_pages ?? null, text: (w) => (w?.new_pages ? pagesText(w.new_pages) : 'لا حفظ جديد'), more: (w) => w?.review_pages > 0 && `ومراجعة ${pagesText(w.review_pages)}` },
   recitations: { label: 'التسميع', value: (w) => w?.recitations ?? null, text: (w) => recitationsText(w?.recitations) },
+  points: { label: 'النقاط', value: (w) => w?.points ?? null, text: (w) => (w?.points ? pointsText(w.points) : 'لا نقاط'), more: (w) => w?.points > 0 && 'من الحضور والتسميع' }, // للمدير
 };
 
 // عمود لكل أسبوع، من الأقدم (يمينًا) إلى الأحدث. النقر على العمود يعرض رقمه
-const WeeksChart = ({ weeks }) => {
+const WeeksChart = ({ weeks, measures }) => {
   const [key, setKey] = useKept('stats-measure', 'attendance');
   const [picked, setPicked] = useState('');
   const m = MEASURES[key];
@@ -46,7 +48,7 @@ const WeeksChart = ({ weeks }) => {
 
   return (
     <div className="space-y-2">
-      <Segments items={Object.entries(MEASURES).map(([k, v]) => [k, v.label])} value={key} onChange={setKey} label="ما يعرضه الرسم" testId="weeks-measure" />
+      <Segments items={measures.map((k) => [k, MEASURES[k].label])} value={key} onChange={setKey} label="ما يعرضه الرسم" testId="weeks-measure" />
       <div className={`${card} p-4`} data-testid="weeks-chart">
         <p className="text-sm text-muted-foreground">الأسبوع {weekText(current)}</p>
         <p className="mt-0.5 text-2xl font-bold leading-8 text-foreground" data-testid="weeks-value">{m.text(byStart[current])}{more && <span className="text-sm font-medium text-muted-foreground"> · {more}</span>}</p>
@@ -69,10 +71,10 @@ const WeeksChart = ({ weeks }) => {
   );
 };
 
-const weekRow = (w) => (
+const weekRow = (admin) => (w) => (
   <li key={w.week_start} className="min-h-[56px] px-4 py-2" data-testid="weeks-row">
     <p className="text-sm font-bold text-foreground">{fullWeekText(w.week_start)}</p>
-    <p className="text-xs leading-5 text-muted-foreground">{[rate(w) === null ? 'لم يُسجَّل حضور' : `الحضور ${rate(w)}%`, w.new_pages > 0 && `حفظ ${pagesText(w.new_pages)}`, w.review_pages > 0 && `مراجعة ${pagesText(w.review_pages)}`, recitationsText(w.recitations)].filter(Boolean).join(' · ')}</p>
+    <p className="text-xs leading-5 text-muted-foreground">{[rate(w) === null ? 'لم يُسجَّل حضور' : `الحضور ${rate(w)}%`, w.new_pages > 0 && `حفظ ${pagesText(w.new_pages)}`, w.review_pages > 0 && `مراجعة ${pagesText(w.review_pages)}`, recitationsText(w.recitations), admin && w.points > 0 && pointsText(w.points)].filter(Boolean).join(' · ')}</p>
   </li>
 );
 
@@ -87,12 +89,13 @@ const juzRow = (j) => (
 const homeworkTiles = (h) => [['تسليم الواجبات', h.total_assigned ? `${h.submission_rate}%` : '-'], ['متوسط درجات الواجبات', h.graded ? h.avg_grade : '-']];
 const examTiles = (e) => [[`متوسط الاختبارات${e.attempts ? ` (${countAr(e.attempts, ['محاولة واحدة', 'محاولتان', 'محاولات', 'محاولة'])})` : ''}`, e.attempts ? `${e.avg_score}%` : '-'], ['نسبة النجاح', e.attempts ? `${e.pass_rate}%` : '-']];
 
-// مجموعات المشرف على مدى الأسابيع، والأجزاء الضعيفة عند طلابه
+// المجموعات على مدى الأسابيع، والأجزاء الضعيفة عند طلابها. الواجبات والاختبارات هنا للمشرف وحده
 const StatsWeeks = ({ group }) => {
   const { user, uiSettings } = useAuth();
   const hidden = hiddenPathsFor(user.role, uiSettings);
-  const homework = !hidden.includes('/homework');
-  const exams = !hidden.includes('/exams');
+  const admin = user.role === 'admin';
+  const homework = !admin && !hidden.includes('/homework');
+  const exams = !admin && !hidden.includes('/exams');
   const { data, failed } = usePageData(`${user.id}:weeks:${group}`, async () => {
     const params = { group_id: group || undefined };
     const [series, juz, work] = await Promise.all([get('/analytics/timeseries', params), get('/reports/juz-classification', params), homework || exams ? get('/sheikh/assignment-stats') : null]);
@@ -107,11 +110,11 @@ const StatsWeeks = ({ group }) => {
       {failed && <LoadFailed />}
       {weeks.length === 0 ? <Empty icon={BarChart3}>لا حضور ولا تسميع مسجّل بعد</Empty> : (
         <>
-          <WeeksChart weeks={weeks} />
+          <WeeksChart weeks={weeks} measures={admin ? ['attendance', 'pages', 'recitations', 'points'] : ['attendance', 'pages', 'recitations']} />
           <Section title={`المجموع منذ ${formatDate(weeks[0].week_start)}`}>
-            <StatTiles items={[{ label: 'نسبة الحضور', value: rate(totals) === null ? '-' : `${rate(totals)}%` }, { label: 'صفحة حفظ جديد', value: totals.new_pages }, { label: 'تسميع', value: totals.recitations }]} />
+            <StatTiles cols={admin ? 'grid-cols-4' : undefined} items={[{ label: 'نسبة الحضور', value: rate(totals) === null ? '-' : `${rate(totals)}%` }, { label: 'صفحة حفظ جديد', value: totals.new_pages }, { label: 'تسميع', value: totals.recitations }, ...(admin ? [{ label: 'نقطة', value: totals.points }] : [])]} />
           </Section>
-          <Section title="كل أسبوع"><LogList items={[...weeks].reverse()} render={weekRow} first={4} testId="weeks-list" lessText="آخر الأسابيع فقط" moreText="عرض كل الأسابيع" /></Section>
+          <Section title="كل أسبوع"><LogList items={[...weeks].reverse()} render={weekRow(admin)} first={4} testId="weeks-list" lessText="آخر الأسابيع فقط" moreText="عرض كل الأسابيع" /></Section>
         </>
       )}
       <Section title="الأجزاء الضعيفة والقوية">

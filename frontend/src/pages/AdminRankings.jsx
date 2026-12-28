@@ -3,13 +3,14 @@ import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
+import { useIsPhone } from '../hooks/useIsPhone';
 import { Trophy, Users, UserCheck, BookOpen, Filter, Eye, TrendingUp, Medal } from 'lucide-react';
 import StudentLink from '../components/StudentLink';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const AdminRankings = () => {
+const AdminRankingsDesktop = () => {
   const { isDark } = useTheme();
   const [data, setData] = useState({ type: '', data: [] });
   const [loading, setLoading] = useState(true);
@@ -347,5 +348,8 @@ const AdminRankings = () => {
     </div>
   );
 };
+
+// في الجوال ضمن «الإحصائيات»
+const AdminRankings = () => (useIsPhone() ? <Navigate to="/statistics?view=groups" replace /> : <AdminRankingsDesktop />);
 
 export default AdminRankings;

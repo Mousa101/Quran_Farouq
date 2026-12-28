@@ -73,8 +73,10 @@ const TOOLS = [
   { mark: '==', icon: Highlighter, title: 'تظليل' },
 ];
 
-// حقل نص مع شريط أدوات تنسيق
-export const RichTextarea = ({ value, onChange, className = '', isDark = false, rows = 3, placeholder }) => {
+const hasMarks = (text) => INLINE_RE.test(text) || /^\s*([-•]|\d+[.)])\s/m.test(text);
+
+// حقل نص مع شريط أدوات تنسيق. phone: أزرار بحجم الإصبع، والمعاينة حين يوجد تنسيق فقط
+export const RichTextarea = ({ value, onChange, className = '', isDark = false, rows = 3, placeholder, phone = false, ...props }) => {
   const ref = useRef(null);
 
   const apply = (next, selStart, selEnd) => {
@@ -130,7 +132,7 @@ export const RichTextarea = ({ value, onChange, className = '', isDark = false, 
     if (tool) { e.preventDefault(); wrap(tool.mark); }
   };
 
-  const btn = `p-1.5 rounded transition ${isDark ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-200'}`;
+  const btn = `${phone ? 'w-10 h-10 flex items-center justify-center' : 'p-1.5'} rounded transition ${isDark ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-200'}`;
   return (
     <div className={`rounded-md border ${isDark ? 'border-white/10' : 'border-slate-300'}`}>
       <div className={`flex flex-wrap items-center gap-0.5 px-1 py-1 border-b ${isDark ? 'border-white/10 bg-slate-800/60' : 'border-slate-200 bg-slate-50'}`}>
@@ -146,10 +148,10 @@ export const RichTextarea = ({ value, onChange, className = '', isDark = false, 
         <button type="button" title="قائمة مرقّمة" aria-label="قائمة مرقّمة" className={btn}
           onMouseDown={(e) => e.preventDefault()} onClick={() => toggleList(true)}><ListOrdered className="w-4 h-4" /></button>
       </div>
-      <Textarea ref={ref} rows={rows} value={value} placeholder={placeholder}
+      <Textarea ref={ref} rows={rows} value={value} placeholder={placeholder} {...props}
         onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown}
         className={`border-0 rounded-t-none focus-visible:ring-0 focus-visible:ring-offset-0 ${className}`} />
-      {value && (
+      {value && (!phone || hasMarks(value)) && (
         <div className={`px-3 py-2 border-t ${isDark ? 'border-white/10 text-slate-300' : 'border-slate-200 text-slate-700'}`}>
           <p className={`text-[11px] mb-1 ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>معاينة</p>
           <RichText text={value} />

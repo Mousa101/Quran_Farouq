@@ -1,51 +1,51 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
-import { Check, Loader2, Plus } from 'lucide-react';
+import { Loader2, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTheme } from '../../context/ThemeContext';
 import { countAr } from '../../lib/arabicCount';
-import { TASK_PRIORITY } from '../../lib/tasks';
 import { formatDate } from '../../lib/utils';
+import AssigneeChips, { assigneesOf, assigneesText, otherCopies } from '../Assignees';
 import { RichTextarea } from '../RichText';
+import { TaskFilesField } from '../TaskFiles';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../ui/sheet';
 import { DateField, FormCard, FormRow, keepVisible, nativeSelect, OpenRow } from './FormParts';
+import { PriorityRow } from './TaskParts';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-const MULTI = '__multi'; // عدة مشرفين: نسخة لكل مشرف
-const EMPTY = { title: '', details: '', priority: 'normal', due_date: '', assignee_id: '', assignee_ids: [], meeting_id: '', category_id: '' };
-const fill = (task) => Object.fromEntries(Object.keys(EMPTY).map((k) => [k, task?.[k] ?? EMPTY[k]]));
+const EMPTY = { title: '', details: '', priority: 'normal', due_date: '', assignee_ids: [], meeting_id: '', category_id: '', files: [] };
+const fill = (task) => ({ ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, task?.[k] ?? EMPTY[k]])), assignee_ids: assigneesOf(task) });
 
 // إضافة مهمة أو تعديلها في الجوال. task: null للجديدة. الحالة تتغيّر من تفاصيل المهمة
 const TaskForm = ({ open, task, onClose, onSaved, sheikhs, categories, meetings }) => {
   const { isDark } = useTheme();
   const [form, setForm] = useState(EMPTY);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [linksOpen, setLinksOpen] = useState(false);
+  const [whoOpen, setWhoOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [missing, setMissing] = useState('');
   useEffect(() => {
     if (!open) return;
-    setForm(fill(task)); setLinksOpen(false); setDetailsOpen(!!task?.details); setMissing('');
+    setForm(fill(task)); setLinksOpen(false); setWhoOpen(false); setDetailsOpen(!!task?.details); setMissing('');
   }, [open, task]);
 
   const set = (patch) => { setForm((f) => ({ ...f, ...patch })); setMissing(''); };
-  const multi = form.assignee_id === MULTI;
-  const chosen = form.assignee_ids;
-  const toggle = (id) => set({ assignee_ids: chosen.includes(id) ? chosen.filter((i) => i !== id) : [...chosen, id] });
   const links = [categories.find((c) => c.id === form.category_id)?.name, meetings.find((m) => m.id === form.meeting_id)?.title].filter(Boolean).join('، ');
 
   const save = async () => {
     if (!form.title.trim()) { setMissing('title'); toast.error('اكتب عنوان المهمة'); return; }
-    if (multi && chosen.length === 0) { setMissing('assignees'); toast.error('اختر المشرفين'); return; }
     const body = {
       title: form.title, details: form.details || '', priority: form.priority, due_date: form.due_date || null,
-      assignee_id: form.assignee_id && !multi ? form.assignee_id : null, meeting_id: form.meeting_id || null, category_id: form.category_id || null,
+      assignee_ids: form.assignee_ids, meeting_id: form.meeting_id || null, category_id: form.category_id || null,
+      files: form.files.map((f) => f.id),
     };
     setSaving(true);
     try {
       if (task) await axios.put(`${API}/tasks/${task.id}`, body);
       else {
-        const res = await axios.post(`${API}/tasks`, { ...body, assignee_ids: multi ? chosen : [] });
+        const res = await axios.post(`${API}/tasks`, body);
         const n = res.data?.created_count || 1;
         toast.success(n > 1 ? `أُضيفت المهمة لـ ${countAr(n, ['مشرف', 'مشرفين', 'مشرفين', 'مشرفًا'])}` : 'أُضيفت المهمة');
       }
@@ -69,48 +69,13 @@ const TaskForm = ({ open, task, onClose, onSaved, sheikhs, categories, meetings 
             className={`w-full rounded-2xl border bg-background/40 text-foreground text-base font-bold p-3 outline-none resize-none placeholder:font-normal placeholder:text-muted-foreground ${missing === 'title' ? 'border-red-500/60' : 'border-border'}`} />
 
           <FormCard>
-            <FormRow label="المسؤول" htmlFor="task-assignee">
-              <select id="task-assignee" data-testid="task-assignee" value={form.assignee_id} onChange={(e) => set({ assignee_id: e.target.value })} className={`${nativeSelect} w-[190px]`}>
-                <option value="">أنا (الإدارة)</option>
-                {!task && sheikhs.length > 1 && <option value={MULTI}>عدة مشرفين</option>}
-                {sheikhs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-            </FormRow>
-            {multi && (
-              <div className="p-3 space-y-2" data-testid="task-assignees">
-                <div className="flex items-center justify-between px-1">
-                  <span className={`text-xs ${missing === 'assignees' ? 'font-bold text-red-700 dark:text-red-300/90' : 'text-muted-foreground'}`}>
-                    {chosen.length ? `اخترت ${chosen.length}، لكل مشرف نسخته` : 'اختر المشرفين، ولكل مشرف نسخته'}
-                  </span>
-                  <button type="button" onClick={() => set({ assignee_ids: chosen.length === sheikhs.length ? [] : sheikhs.map((s) => s.id) })} data-testid="task-assignees-all" className="h-9 px-2 text-sm font-bold text-brand">
-                    {chosen.length === sheikhs.length ? 'إلغاء الكل' : 'تحديد الكل'}
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {sheikhs.map((s) => {
-                    const on = chosen.includes(s.id);
-                    return (
-                      <button key={s.id} type="button" aria-pressed={on} onClick={() => toggle(s.id)} data-testid={`task-assignee-${s.id}`}
-                        className={`min-h-[44px] px-3 rounded-xl border text-sm font-bold flex items-center gap-1.5 ${on ? 'btn-brand border-transparent' : 'border-border bg-card text-foreground'}`}>
-                        {on && <Check className="w-4 h-4" />}{s.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            <OpenRow label="المسؤول" value={assigneesText(form.assignee_ids, sheikhs)} open={whoOpen} onToggle={() => setWhoOpen(!whoOpen)} testId="task-assignee">
+              <div className="p-3 border-t border-border"><AssigneeChips ids={form.assignee_ids} sheikhs={sheikhs} locked={otherCopies(task)} onChange={(assignee_ids) => set({ assignee_ids })} /></div>
+            </OpenRow>
             <FormRow label="آخر موعد" hint={form.due_date ? null : 'اختياري'} htmlFor="task-due">
               <DateField id="task-due" label="آخر موعد" value={form.due_date} onChange={(due_date) => set({ due_date })} />
             </FormRow>
-            <div className="min-h-[60px] px-4 py-2 flex items-center justify-between gap-3" role="group" aria-label="الأولوية">
-              <span className="font-medium text-foreground">الأولوية</span>
-              <span className="flex gap-1.5">
-                {['low', 'normal', 'high'].map((k) => (
-                  <button key={k} type="button" aria-pressed={form.priority === k} onClick={() => set({ priority: k })} data-testid={`task-priority-${k}`}
-                    className={`h-11 px-3 rounded-xl border text-sm font-bold ${form.priority === k ? 'btn-brand border-transparent' : 'border-border bg-card text-foreground'}`}>{TASK_PRIORITY[k].label}</button>
-                ))}
-              </span>
-            </div>
+            <PriorityRow value={form.priority} onChange={(priority) => set({ priority })} testId="task-priority" />
           </FormCard>
 
           {(categories.length > 0 || meetings.length > 0) && (
@@ -141,15 +106,16 @@ const TaskForm = ({ open, task, onClose, onSaved, sheikhs, categories, meetings 
           {detailsOpen ? (
             <div data-testid="task-details" onFocus={keepVisible}>
               <p className="px-1 mb-2 text-sm font-bold text-foreground">التفاصيل</p>
-              <RichTextarea isDark={isDark} rows={4} value={form.details} onChange={(details) => set({ details })} placeholder="خطوات أو ملاحظات" className="bg-transparent text-foreground text-base" />
+              <RichTextarea phone isDark={isDark} rows={4} value={form.details} onChange={(details) => set({ details })} placeholder="خطوات أو ملاحظات" className="bg-transparent text-foreground text-base" />
             </div>
           ) : (
             <button type="button" onClick={() => setDetailsOpen(true)} data-testid="task-add-details" className="h-11 px-2 flex items-center gap-2 text-sm font-bold text-muted-foreground"><Plus className="w-4 h-4" />إضافة تفاصيل</button>
           )}
+          <TaskFilesField files={form.files} onChange={(update) => setForm((f) => ({ ...f, files: update(f.files) }))} onBusy={setUploading} />
         </div>
 
         <footer className="px-4 py-3 border-t border-border">
-          <button type="button" onClick={save} disabled={saving} data-testid="task-save"
+          <button type="button" onClick={save} disabled={saving || uploading} data-testid="task-save"
             className="btn-brand w-full h-[52px] rounded-2xl text-base font-bold flex items-center justify-center gap-2 disabled:opacity-40">
             {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : (task ? 'حفظ التعديلات' : 'إضافة المهمة')}
           </button>

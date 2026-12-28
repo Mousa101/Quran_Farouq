@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import AnnouncementsPhone from '../components/mobile/AnnouncementsPhone';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -13,7 +15,7 @@ import { formatDate as fmtDate } from '../lib/utils';
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 // N1 - إدارة الإعلانات (المدير)
-const Announcements = () => {
+const AnnouncementsDesktop = () => {
   const { isDark } = useTheme();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -130,5 +132,7 @@ const Announcements = () => {
     </div>
   );
 };
+
+const Announcements = () => (useIsPhone() ? <AnnouncementsPhone /> : <AnnouncementsDesktop />);
 
 export default Announcements;

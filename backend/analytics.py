@@ -38,7 +38,7 @@ async def build_center_timeseries(db, term_id=None, group_id=None, attendance_po
     if scope_group_ids is not None:
         students = await db.users.find(
             {"group_id": {"$in": scope_group_ids}, "role": "student"}, {"_id": 0, "id": 1}
-        ).to_list(5000)
+        ).to_list(None)
         student_ids = [s["id"] for s in students]
 
     weeks = {}
@@ -64,7 +64,7 @@ async def build_center_timeseries(db, term_id=None, group_id=None, attendance_po
         att_query["group_id"] = {"$in": scope_group_ids}
     attendance = await db.attendance.find(
         att_query, {"_id": 0, "date": 1, "status": 1}
-    ).to_list(50000)
+    ).to_list(None)
     for a in attendance:
         ws = week_start_of(a.get("date"))
         if not ws:
@@ -84,7 +84,7 @@ async def build_center_timeseries(db, term_id=None, group_id=None, attendance_po
     recitations = await db.recitations.find(
         rec_query,
         {"_id": 0, "record_date": 1, "created_at": 1, "new_pages": 1, "pages_count": 1, "recitation_type": 1, "review_pages": 1, "points_earned": 1},
-    ).to_list(50000)
+    ).to_list(None)
     for r in recitations:
         ws = week_start_of(r.get("record_date") or r.get("created_at"))
         if not ws:

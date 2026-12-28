@@ -10,6 +10,8 @@ import { toast } from 'sonner';
 import { EMAIL_PLACEHOLDER } from '../lib/constants';
 import { loginPathFor, registerPathFor } from '../lib/authRoutes';
 import { isNativeApp } from '../lib/nativeApp';
+import { useIsPhone } from '../hooks/useIsPhone';
+import LoginPhone from '../components/mobile/LoginPhone';
 
 // لكل نوع حساب صفحة دخول مستقلة: /login/student (طالب)، /login/teacher (مشرف)، /login/admin (مدير)
 const ROLE_PAGES = {
@@ -21,7 +23,7 @@ const ROLE_PAGES = {
 // في المتصفح تُرسَل لكل فئة صفحتها برابط؛ التطبيق بلا شريط عنوان فنعرض اختيار نوع الحساب
 const APP_ROLES = [['student', 'طالب'], ['sheikh', 'مشرف'], ['admin', 'إدارة']];
 
-const Login = ({ role = 'student' }) => {
+const LoginDesktop = ({ role }) => {
   const selectedRole = ROLE_PAGES[role] ? role : 'student';
   const rolePage = ROLE_PAGES[selectedRole];
   const [email, setEmail] = useState('');
@@ -181,5 +183,7 @@ const Login = ({ role = 'student' }) => {
     </div>
   );
 };
+
+const Login = ({ role = 'student' }) => (useIsPhone() ? <LoginPhone role={role} /> : <LoginDesktop role={role} />);
 
 export default Login;

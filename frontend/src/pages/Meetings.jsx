@@ -15,6 +15,8 @@ import { formatDate as fmtDate } from '../lib/utils';
 import { TASK_STATUS, TASK_PRIORITY, MEETING_TYPE, MEETING_STATUS } from '../lib/tasks';
 import { RichText, RichTextarea } from '../components/RichText';
 import { CATEGORY_COLORS } from '../lib/taskCategories';
+import { useIsPhone } from '../hooks/useIsPhone';
+import MeetingsPhone from '../components/mobile/MeetingsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -29,7 +31,7 @@ const meetingWhen = (m) => (m.date
   : (m.time ? `بلا تاريخ — ${m.time}` : 'بلا تاريخ'));
 
 // محاضر الاجتماعات: منفصلة عن المهام. بنود المحضر تبقى فيه، ويُرحَّل منها ما يلزم إلى قائمة المهام.
-const Meetings = () => {
+const MeetingsDesktop = () => {
   const { isDark } = useTheme();
   const [searchParams, setSearchParams] = useSearchParams();
   const [meetings, setMeetings] = useState([]);
@@ -479,5 +481,7 @@ const Meetings = () => {
     </div>
   );
 };
+
+const Meetings = () => (useIsPhone() ? <MeetingsPhone /> : <MeetingsDesktop />);
 
 export default Meetings;

@@ -13,7 +13,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../ui/sheet';
 import ConfirmSheet from './ConfirmSheet';
 import GroupForm from './GroupForm';
 import { card, LoadFailed } from './HomeParts';
-import { studentsText } from './ListParts';
+import { NotAssessed, studentsText } from './ListParts';
 import MoveStudents from './MoveStudents';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -49,7 +49,7 @@ const Members = ({ group, students, canOpen, onChanged }) => {
             <button type="button" disabled={!canOpen} onClick={() => navigate(`/student/${s.id}`)} data-testid="group-student-open" className="flex-1 min-w-0 min-h-[60px] px-3 py-2 flex items-center gap-3 text-right active:bg-muted disabled:active:bg-transparent">
               <img src={avatarSrc(s.profile_image, 'student')} onError={onAvatarError('student')} alt="" className={`w-10 h-10 rounded-full object-cover bg-muted shrink-0 ${out ? 'opacity-40' : ''}`} />
               <span className="min-w-0">
-                <span className={`block font-bold leading-5 ${out ? 'text-muted-foreground' : 'text-foreground'}`}>{s.name}</span>
+                <span className={`flex flex-wrap items-center gap-x-2 font-bold leading-5 ${out ? 'text-muted-foreground' : 'text-foreground'}`}>{s.name}{!out && <NotAssessed student={s} />}</span>
                 {out && <span className={`block text-xs leading-5 ${AMBER}`}>أُخرج من المجموعة</span>}
               </span>
             </button>

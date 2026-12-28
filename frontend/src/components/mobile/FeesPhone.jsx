@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { ChevronLeft, FileDown, Loader2, Settings2, User, Wallet } from 'lucide-react';
+import { ChevronLeft, Settings2, User, UsersRound, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import { useKept, useLast, useOpenItem, usePageData, useSave } from '../../hooks/usePhonePage';
@@ -12,6 +12,7 @@ import FeesSettings from './FeesSettings';
 import { card, Hero, HeroFigures, HeroSkeleton, LoadFailed, Ring } from './HomeParts';
 import { Empty, Loading, Pick, SearchBox, secondary, Tiles } from './ListParts';
 import PhoneSheet, { AMBER, MainButton, RED, SideButton } from './PhoneSheet';
+import { ExcelButton, RankRow } from './StatsParts';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const get = (path, params) => axios.get(`${API}${path}`, { params }).then((r) => r.data);
@@ -105,6 +106,25 @@ const FeesSheet = ({ row, months, year, open, onClose, onChanged }) => {
   );
 };
 
+// تحصيل كل مجموعة من رسوم السنة، الأقل تحصيلًا أولًا
+const GroupsFees = ({ open, rows, year, onClose }) => {
+  const groups = {};
+  rows.forEach((r) => {
+    const g = groups[r.group_id] || (groups[r.group_id] = { id: r.group_id, name: r.group_name, total: 0, paid: 0 });
+    g.total += r.total;
+    g.paid += r.paid;
+  });
+  const list = Object.values(groups).filter((g) => g.total > 0).map((g) => ({ ...g, rate: Math.round((g.paid / g.total) * 1000) / 10 })).sort((a, b) => a.rate - b.rate);
+  return (
+    <PhoneSheet open={open} onClose={onClose} title="تحصيل كل مجموعة" subtitle={`رسوم سنة ${year}`} testId="fees-groups"
+      footer={<ExcelButton path="/export/groups-financial" params={{ year }} name={`تحصيل_المجموعات_${year}`} testId="fees-groups-excel" />}>
+      <ul className={`${card} divide-y divide-border overflow-hidden`}>
+        {list.map((g) => <RankRow key={g.id} testId="fees-group-row" name={g.name} notes={[`دُفع ${money(g.paid)} من ${money(g.total)}`]} share={g.rate / 100} value={g.rate} kind="%" />)}
+      </ul>
+    </PhoneSheet>
+  );
+};
+
 // الرسوم المالية في الجوال (المدير): ما حُصّل من السنة، ثم سطر لكل طالب، والضغط يفتح أشهره
 const FeesPhone = () => {
   const { user } = useAuth();
@@ -114,7 +134,7 @@ const FeesPhone = () => {
   const [search, setSearch] = useKept('fees-search', '');
   const [view, setView] = useKept('fees-view', '');
   const [settings, setSettings] = useState(false);
-  const [exporting, exportFile] = useSave();
+  const [byGroup, setByGroup] = useState(false);
   const { data: groups = [] } = usePageData(`${user.id}:group-names`, () => get('/groups'));
   const group = groups.length > 0 && !groups.some((g) => g.id === picked) ? '' : picked; // مجموعة حُذفت
   const { data, failed, load } = usePageData(`${user.id}:fees:${year}:${group}`, () => get('/admin/fees/overview', { year, ...(group && { group_id: group }) }));
@@ -126,14 +146,6 @@ const FeesPhone = () => {
   const current = rows.find((r) => r.student_id === openId);
   const last = useLast(current);
   const s = data?.summary || {};
-
-  const download = () => exportFile(async () => {
-    const res = await axios.get(`${API}/export/fees`, { params: { year }, responseType: 'blob' });
-    const link = document.createElement('a');
-    link.href = window.URL.createObjectURL(new Blob([res.data]));
-    link.download = `الرسوم_المالية_${year}.xlsx`;
-    link.click();
-  }, 'لم يُحمّل الملف');
 
   return (
     <div className="space-y-3" data-testid="fees-phone">
@@ -156,8 +168,9 @@ const FeesPhone = () => {
           </Hero>
           <div className="grid grid-cols-2 gap-2">
             <button type="button" onClick={() => setSettings(true)} data-testid="fees-settings" className={secondary}><Settings2 className="w-5 h-5" />إعدادات الرسوم</button>
-            <button type="button" onClick={download} disabled={exporting} data-testid="fees-export" className={secondary}>{exporting ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileDown className="w-5 h-5" />}ملف Excel</button>
+            <ExcelButton path="/export/fees" params={{ year }} name={`الرسوم_المالية_${year}`} testId="fees-export" text="ملف Excel" />
           </div>
+          {!group && groups.length > 1 && s.total > 0 && <button type="button" onClick={() => setByGroup(true)} data-testid="fees-by-group" className={`${secondary} w-full`}><UsersRound className="w-5 h-5" />تحصيل كل مجموعة</button>}
           <Tiles cols="grid-cols-3" label="تصفية حسب الدفع" testId="fees-view" value={view} onChange={setView} tiles={[
             ['', 'الكل', rows.length], ['late', 'عليهم مستحق', rows.filter(is.late).length, RED], ['paid', 'دفعوا السنة', rows.filter(is.paid).length, 'text-brand'],
           ]} />
@@ -186,6 +199,7 @@ const FeesPhone = () => {
             </ul>
           )}
           {last && <FeesSheet key={last.student_id} row={last} months={data.months} year={year} open={!!current} onClose={close} onChanged={load} />}
+          <GroupsFees open={byGroup} rows={rows} year={year} onClose={() => setByGroup(false)} />
           <FeesSettings open={settings} year={year} months={data.months} config={data.config} onClose={() => setSettings(false)} onChanged={load} />
         </>
       )}

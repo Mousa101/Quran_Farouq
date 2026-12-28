@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { format, parseISO } from 'date-fns';
-import { CalendarDays, ChevronDown, Eye, EyeOff, Minus, Plus } from 'lucide-react';
+import { CalendarDays, ChevronDown, Clock, Eye, EyeOff, Minus, Plus } from 'lucide-react';
+import { latinDigits } from '../../lib/constants';
+import { formatClock } from '../../lib/utils';
 import { Switch } from '../ui/switch';
 
 // أجزاء نماذج الجوال: أسطر متشابهة (العنوان يمينًا والتحكم يسارًا) داخل بطاقة واحدة
@@ -80,11 +82,11 @@ export const TextArea = ({ label, bad, ...props }) => (
   </label>
 );
 
-// كلمة مرور يكتبها المدير لغيره: يقدر يراها ليتأكد منها
-export const PasswordField = ({ testId, ...props }) => {
+// كلمة مرور يقدر من يكتبها أن يراها ليتأكد منها
+export const PasswordField = ({ testId, autoComplete = 'new-password', ...props }) => {
   const [shown, setShown] = useState(false);
   return (
-    <TextField {...props} dir="ltr" type={shown ? 'text' : 'password'} autoComplete="new-password" data-testid={testId}
+    <TextField {...props} dir="ltr" type={shown ? 'text' : 'password'} autoComplete={autoComplete} data-testid={testId}
       suffix={<button type="button" onClick={() => setShown(!shown)} aria-label={shown ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} data-testid={`${testId}-show`} className="h-11 flex items-center">{shown ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}</button>} />
   );
 };
@@ -104,11 +106,20 @@ export const DateField = ({ id, label, value, onChange }) => (
   </span>
 );
 
+export const TimeField = ({ id, label, value, onChange, className = 'w-[150px]' }) => (
+  <span className={`relative h-11 px-3 rounded-xl border border-border bg-card text-foreground flex items-center justify-between gap-2 shrink-0 ${className}`}>
+    <span className={value ? 'font-bold' : 'text-muted-foreground'}>{value ? formatClock(value) : 'اختر'}</span>
+    <Clock className="w-4 h-4 text-muted-foreground" />
+    <input id={id} data-testid={id} type="time" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}
+      onClick={(e) => { if (window.matchMedia('(pointer: fine)').matches) e.currentTarget.showPicker?.(); }}
+      className="absolute inset-0 w-full h-full opacity-0" />
+  </span>
+);
+
 const stepButton = 'w-11 h-11 rounded-xl border border-border bg-card text-foreground flex items-center justify-center active:bg-muted disabled:opacity-30';
-const latin = (v) => v.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
-export const digits = (v, max) => latin(v).replace(/\D/g, '').slice(0, String(max).length);
+export const digits = (v, max) => latinDigits(v).replace(/\D/g, '').slice(0, String(max).length);
 // مبلغ: أرقام وفاصلة عشرية واحدة
-export const decimal = (v) => latin(v).replace(/[٫,]/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+export const decimal = (v) => latinDigits(v).replace(/[٫,]/g, '.').replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
 
 // عدد بزرّي زيادة ونقصان؛ والنقر على الرقم يفرّغه للكتابة مباشرة، ويعود كما كان إن لم يُكتب شيء
 // (لا نظلّل الرقم: التظليل يُظهر شريط النسخ في أندرويد فوق الأزرار)

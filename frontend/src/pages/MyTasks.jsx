@@ -11,6 +11,7 @@ import { ClipboardCheck, PlayCircle, CheckCircle2, RotateCcw } from 'lucide-reac
 import { formatDate as fmtDate } from '../lib/utils';
 import { TASK_STATUS, TASK_PRIORITY } from '../lib/tasks';
 import { RichText } from '../components/RichText';
+import TaskFiles from '../components/TaskFiles';
 import MyTasksPhone from '../components/mobile/MyTasksPhone';
 import { useIsPhone } from '../hooks/useIsPhone';
 
@@ -87,6 +88,7 @@ const MyTasksDesktop = () => {
                     {t.is_overdue && <span className="text-xs px-2 py-0.5 rounded-full bg-red-500/20 text-red-400">متأخرة</span>}
                   </div>
                   {t.details && <RichText text={t.details} className={isDark ? 'text-slate-300' : 'text-slate-700'} />}
+                  <TaskFiles files={t.files} />
                   <div className={`text-xs flex flex-wrap gap-x-4 gap-y-1 ${muted}`}>
                     {t.due_date && <span className={t.is_overdue ? 'text-red-400' : ''}>آخر موعد: {fmtDate(t.due_date, { withWeekday: true })}</span>}
                     {t.meeting_title && <span>من اجتماع: {t.meeting_title}</span>}

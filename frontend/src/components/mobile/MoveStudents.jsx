@@ -4,7 +4,7 @@ import { ArrowRight } from 'lucide-react';
 import { toast } from 'sonner';
 import { countAr } from '../../lib/arabicCount';
 import ConfirmSheet from './ConfirmSheet';
-import { Pick } from './ListParts';
+import { NotAssessed, Pick } from './ListParts';
 import PhoneSheet, { MainButton } from './PhoneSheet';
 import { Box, isGrouped, isWaiting, NO_FILTER, PickerBar, PickerList } from './StudentPicker';
 
@@ -88,7 +88,7 @@ const MoveStudents = ({ open, target, only, groups, students, canMove, startFrom
   return (
     <PhoneSheet open={open} onClose={onClose} busy={saving} tall={!only} testId="move-students"
       onEscapeKeyDown={(e) => { if (step === 2 && !only && !confirming) { e.preventDefault(); if (!saving) setStep(1); } }}
-      title={only ? `نقل ${only.name}` : target ? `إضافة طلاب إلى «${target.name}»` : 'نقل طلاب إلى مجموعة'}
+      title={only ? <span className="flex flex-wrap items-center gap-x-2">نقل {only.name}<NotAssessed student={only} /></span> : target ? `إضافة طلاب إلى «${target.name}»` : 'نقل طلاب إلى مجموعة'}
       subtitle={only ? (current ? `الآن في «${current.name}»` : 'ليس في مجموعة الآن') : step === 1 ? 'اختر الطلاب' : target ? `${count(transfers.length)} من مجموعة أخرى` : `اخترت ${count(chosen.length)}`}
       header={step === 1 && <PickerBar {...picker} />}
       footer={(
@@ -100,7 +100,7 @@ const MoveStudents = ({ open, target, only, groups, students, canMove, startFrom
                   : `${transfers.length ? 'نقل' : 'إضافة'} ${only ? '' : count(moving.length)}`}
         </MainButton>
       )}>
-      {step === 1 ? <PickerList {...picker} /> : (
+      {step === 1 ? <PickerList {...picker} showAssessed /> : (
         <div className="space-y-4">
           {!only && <button type="button" onClick={() => setStep(1)} disabled={saving} data-testid="move-back" className="h-11 flex items-center gap-2 text-sm font-bold text-brand"><ArrowRight className="w-4 h-4" />تغيير الطلاب</button>}
           {!target && (

@@ -53,18 +53,19 @@ export const BonusSheet = ({ open, student, excellence, onClose }) => {
   );
 };
 
-export const PasswordSheet = ({ open, student, onClose }) => {
+// person: طالب أو مشرف
+export const PasswordSheet = ({ open, person, onClose }) => {
   const [password, setPassword] = useState('');
   const [busy, save] = useSave();
   useEffect(() => { if (open) setPassword(''); }, [open]);
   const short = password.length < 6;
   const submit = () => save(async () => {
-    await axios.post(`${API}/admin/reset-password`, { email: student.email, new_password: password });
-    toast.success(`تغيّرت كلمة مرور ${student.name}`);
+    await axios.post(`${API}/admin/reset-password`, { email: person.email, new_password: password });
+    toast.success(`تغيّرت كلمة مرور ${person.name}`);
     onClose();
   }, 'لم تتغيّر كلمة المرور');
   return (
-    <PhoneSheet open={open} onClose={onClose} busy={busy} title="كلمة مرور جديدة" subtitle={<>{student?.name}<bdi dir="ltr" className="block">{student?.email}</bdi></>} testId="password-sheet"
+    <PhoneSheet open={open} onClose={onClose} busy={busy} title="كلمة مرور جديدة" subtitle={<>{person?.name}<bdi dir="ltr" className="block">{person?.email}</bdi></>} testId="password-sheet"
       footer={<MainButton onClick={submit} busy={busy} disabled={short} data-testid="password-save">{short ? '6 أحرف على الأقل' : 'تغيير كلمة المرور'}</MainButton>}>
       <PasswordField label="كلمة المرور الجديدة" value={password} onChange={(e) => setPassword(e.target.value)} testId="password-new" />
     </PhoneSheet>

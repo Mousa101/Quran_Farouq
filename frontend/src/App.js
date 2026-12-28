@@ -89,7 +89,7 @@ import FeatureOffNote from './components/FeatureOffNote';
 import NativeFileSheet from './components/NativeFileSheet';
 import LessonBell from './components/LessonBell';
 import { hiddenPathsFor } from './lib/navItems';
-import { phoneTitle, secondTab } from './lib/phoneNav';
+import { phoneTitle, roleTabs } from './lib/phoneNav';
 import { ROLE_SLUGS, loginPathFor, registerPathFor, lastLoginPath } from './lib/authRoutes';
 import './App.css';
 
@@ -169,7 +169,7 @@ const PhoneFrame = ({ children }) => {
   const { pathname, search } = useLocation();
   const isHome = pathname === '/dashboard' && !search;
   const title = pathname === '/dashboard' && search ? { text: 'اللوحة التفصيلية' } : phoneTitle(pathname, navItems);
-  const isTab = isHome || pathname === '/more' || pathname === '/chat' || pathname === secondTab(user?.role, navItems)?.to;
+  const isTab = isHome || pathname === '/more' || pathname === '/chat' || roleTabs(user?.role, navItems).some((t) => t.to === pathname);
 
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
 

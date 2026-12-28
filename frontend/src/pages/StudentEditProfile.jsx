@@ -8,7 +8,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { User, Phone, School, Camera, Save, ArrowRight, Loader2, Calendar, Building, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { MOSQUES, MOSQUE_OTHER, SCHOOL_GRADES, PHONE_PLACEHOLDER, normalizePhone, phoneError } from '../lib/constants';
+import { SCHOOL_GRADES, PHONE_PLACEHOLDER, normalizePhone, phoneError } from '../lib/constants';
 import { defaultAvatar, readImageFile } from '../lib/avatar';
 import { useIsPhone } from '../hooks/useIsPhone';
 import ProfilePhone from '../components/mobile/ProfilePhone';
@@ -20,7 +20,6 @@ const StudentEditProfileDesktop = () => {
   const { user, updateUser } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [mosqueOther, setMosqueOther] = useState(false); // #5
   const [uploadingImage, setUploadingImage] = useState(false);
   const fileInputRef = useRef(null);
   const [formData, setFormData] = useState({
@@ -57,8 +56,6 @@ const StudentEditProfileDesktop = () => {
         mosque_name: data.mosque_name || ''
       });
       // #5 إذا المسجد المحفوظ خارج القائمة، اعتبره "أخرى" وأظهر حقل الكتابة
-      const savedMosque = data.mosque_name || '';
-      setMosqueOther(!!savedMosque && !MOSQUES.slice(0, -1).includes(savedMosque));
     } catch (error) {
       console.error('Error:', error);
       toast.error('فشل في تحميل البيانات');
@@ -355,34 +352,14 @@ const StudentEditProfileDesktop = () => {
                 <Building className="w-4 h-4" />
                 اسم المسجد
               </Label>
-              <select
-                value={mosqueOther ? MOSQUE_OTHER : formData.mosque_name}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (val === MOSQUE_OTHER) {
-                    setMosqueOther(true);
-                    setFormData(prev => ({ ...prev, mosque_name: '' }));
-                  } else {
-                    setMosqueOther(false);
-                    setFormData(prev => ({ ...prev, mosque_name: val }));
-                  }
-                }}
-                className="w-full h-10 px-3 rounded-md bg-slate-800 border border-slate-700 text-white"
-              >
-                <option value="">اختر المسجد</option>
-                {MOSQUES.map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
-              {mosqueOther && (
-                <Input
-                  name="mosque_name"
-                  value={formData.mosque_name}
-                  onChange={handleChange}
-                  placeholder="اكتب اسم مسجدك"
-                  className="bg-slate-800 border-slate-700 text-white mt-2"
-                />
-              )}
+              <Input
+                name="mosque_name"
+                value={formData.mosque_name}
+                onChange={handleChange}
+                placeholder="اكتب اسم المسجد"
+                autoComplete="off"
+                className="bg-slate-800 border-slate-700 text-white"
+              />
             </div>
 
             <Button

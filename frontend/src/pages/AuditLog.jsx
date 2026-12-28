@@ -15,6 +15,7 @@ const ACTIONS = {
   term_reset: { label: 'تصفير/إغلاق فصل', color: 'bg-red-500/20 text-red-400', icon: RotateCcw },
   password_reset: { label: 'إعادة تعيين كلمة مرور', color: 'bg-amber-500/20 text-amber-400', icon: KeyRound },
   user_delete: { label: 'حذف مستخدم', color: 'bg-red-500/20 text-red-400', icon: Trash2 },
+  activation_code_new: { label: 'رمز تفعيل جديد', color: 'bg-amber-500/20 text-amber-400', icon: KeyRound },
   account_activate: { label: 'تفعيل حساب', color: 'bg-emerald-500/20 text-emerald-400', icon: UserCheck },
   warning: { label: 'إنذار', color: 'bg-orange-500/20 text-orange-400', icon: AlertTriangle },
   chat_delete: { label: 'حذف محادثة/رسالة', color: 'bg-red-500/20 text-red-400', icon: MessageSquareX },

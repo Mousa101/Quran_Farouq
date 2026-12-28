@@ -22,7 +22,10 @@ export const readImageFile = (file, maxSize = 400) => new Promise((resolve, reje
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(img.width * scale);
       canvas.height = Math.round(img.height * scale);
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      const draw = canvas.getContext('2d');
+      draw.fillStyle = '#fff'; // وإلا صار الشفاف في PNG أسود
+      draw.fillRect(0, 0, canvas.width, canvas.height);
+      draw.drawImage(img, 0, 0, canvas.width, canvas.height);
       resolve(canvas.toDataURL('image/jpeg', 0.85));
     };
     img.src = reader.result;

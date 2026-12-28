@@ -88,7 +88,7 @@ const AssistantPhone = () => {
   const [day, setDay] = useState(new Date());
   const [current, setCurrent] = useState(null); // { id, n }: رقم جديد مع كل فتح يبدأ النموذج فارغًا
   const [marking, setMarking] = useState(null);
-  const [, save] = useSave();
+  const [, save] = useSave({ many: true });
   const date = format(day, 'yyyy-MM-dd');
   const { data, failed, load } = usePageData(`${user.id}:assistant:${date}`, () => axios.get(`${API}/assistant/me`, { params: { date } }).then((r) => r.data));
   const picked = data?.students?.find((s) => s.id === current?.id);

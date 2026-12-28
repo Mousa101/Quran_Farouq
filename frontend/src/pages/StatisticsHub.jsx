@@ -4,6 +4,8 @@ import { Table2, Trophy, BarChart3 } from 'lucide-react';
 import StudentStats from './StudentStats';
 import AdminRankings from './AdminRankings';
 import AdminAnalytics from './AdminAnalytics';
+import { useIsPhone } from '../hooks/useIsPhone';
+import StatsPhone from '../components/mobile/StatsPhone';
 
 // #2 — دمج كل إحصائيات الطلاب في صفحة واحدة (تبويبات) لتبسيط الاستخدام
 const TABS = [
@@ -12,7 +14,7 @@ const TABS = [
   { key: 'analytics', label: 'التحليلات والتقارير', icon: BarChart3 },
 ];
 
-const StatisticsHub = () => {
+const StatisticsHubDesktop = () => {
   const { isDark } = useTheme();
   const [tab, setTab] = useState('table');
 
@@ -49,5 +51,7 @@ const StatisticsHub = () => {
     </div>
   );
 };
+
+const StatisticsHub = () => (useIsPhone() ? <StatsPhone /> : <StatisticsHubDesktop />);
 
 export default StatisticsHub;

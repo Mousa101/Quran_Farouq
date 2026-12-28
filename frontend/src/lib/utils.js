@@ -25,6 +25,12 @@ export function formatDate(value, { withTime = false, withWeekday = false } = {}
   return out;
 }
 
+// 20:00 ← 8:00 مساءً
+export const formatClock = (time) => {
+  const [, h, m] = /^(\d{1,2}):(\d{2})/.exec(time || '') || [];
+  return m ? `${h % 12 || 12}:${m} ${h < 12 ? 'صباحًا' : 'مساءً'}` : time || '';
+};
+
 export const weekdayName = (value) => {
   const d = value instanceof Date ? value : new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
   return isNaN(d.getTime()) ? '' : WEEKDAYS[d.getDay()];

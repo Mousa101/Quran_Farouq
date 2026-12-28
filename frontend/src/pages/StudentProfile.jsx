@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { defaultAvatar, onAvatarError } from '../lib/avatar';
 import { toast } from 'sonner';
-import { MOSQUES, MOSQUE_OTHER, SCHOOL_GRADES, PHONE_PLACEHOLDER, normalizePhone, phoneError } from '../lib/constants';
+import { SCHOOL_GRADES, PHONE_PLACEHOLDER, normalizePhone, phoneError } from '../lib/constants';
 import { format, parseISO } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { formatDate as fmtDate } from '../lib/utils';
@@ -43,7 +43,6 @@ const StudentProfileDesktop = () => {
   const canEdit = user?.role === 'admin' || user?.role === 'sheikh';
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState({});
-  const [mosqueOther, setMosqueOther] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
 
   useEffect(() => {
@@ -58,7 +57,6 @@ const StudentProfileDesktop = () => {
       school_grade: s.school_grade || '', school_average: s.school_average || '', birth_date: s.birth_date || '',
       join_date: s.join_date || '',
     });
-    setMosqueOther(!!(s.mosque_name) && !MOSQUES.slice(0, -1).includes(s.mosque_name));
     setEditOpen(true);
   };
 
@@ -670,13 +668,7 @@ const StudentProfileDesktop = () => {
             </div>
             <div>
               <Label className="text-slate-300 text-sm">المسجد</Label>
-              <select value={mosqueOther ? MOSQUE_OTHER : editForm.mosque_name}
-                onChange={(e) => { const v = e.target.value; if (v === MOSQUE_OTHER) { setMosqueOther(true); setEditForm({ ...editForm, mosque_name: '' }); } else { setMosqueOther(false); setEditForm({ ...editForm, mosque_name: v }); } }}
-                className="w-full h-10 px-3 rounded-md bg-slate-800 border border-slate-700 text-white">
-                <option value="">اختر المسجد</option>
-                {MOSQUES.map((m) => <option key={m} value={m}>{m}</option>)}
-              </select>
-              {mosqueOther && <Input value={editForm.mosque_name} onChange={(e) => setEditForm({ ...editForm, mosque_name: e.target.value })} placeholder="اكتب اسم المسجد" className="bg-slate-800 border-slate-700 text-white mt-1" />}
+              <Input value={editForm.mosque_name} onChange={(e) => setEditForm({ ...editForm, mosque_name: e.target.value })} placeholder="اكتب اسم المسجد" autoComplete="off" className="bg-slate-800 border-slate-700 text-white" />
             </div>
             <div>
               <Label className="text-slate-300 text-sm">الصف</Label>

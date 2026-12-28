@@ -56,4 +56,9 @@ export const Empty = ({ icon: Icon, children }) => (
   <div className="text-center py-14 text-muted-foreground"><Icon className="w-12 h-12 mx-auto mb-3 opacity-50" />{children}</div>
 );
 
+// بجانب اسم الطالب في شاشات المجموعة: لم يأخذ تقييمه الأولي
+export const NotAssessed = ({ student }) => (student.initial_assessment_done ? null : (
+  <span data-testid="not-assessed" className="shrink-0 px-2 rounded-full border border-amber-500/30 bg-amber-500/10 text-[11px] leading-5 font-bold text-amber-700 dark:text-amber-200/80">لم يُقيَّم بعد</span>
+));
+
 export const secondary = 'h-12 rounded-xl border border-border bg-card text-foreground font-bold flex items-center justify-center gap-2 active:bg-muted disabled:opacity-40';

@@ -6,16 +6,19 @@ import { Label } from '../components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../components/ui/card';
 import { BookOpen, Mail, Key, CheckCircle, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import axios from 'axios';
-import { EMAIL_PLACEHOLDER } from '../lib/constants';
+import { useAuth } from '../context/AuthContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import ActivatePhone from '../components/mobile/ActivatePhone';
+import CodeTries, { triesFrom } from '../components/CodeTries';
+import { EMAIL_PLACEHOLDER, latinDigits } from '../lib/constants';
 import { lastLoginPath, registerPathFor } from '../lib/authRoutes';
 
-const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-
-const Activate = () => {
+const ActivateDesktop = () => {
+  const { activate } = useAuth();
   const [loading, setLoading] = useState(false);
   const [email, setEmail] = useState('');
   const [activationCode, setActivationCode] = useState('');
+  const [tries, setTries] = useState(null);
 
   const handleActivate = async (e) => {
     e.preventDefault();
@@ -28,18 +31,10 @@ const Activate = () => {
     setLoading(true);
     
     try {
-      const response = await axios.post(`${API}/auth/activate`, {
-        email: email,
-        activation_code: activationCode
-      });
-      
-      // Save token and redirect
-      localStorage.setItem('token', response.data.token);
-      axios.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
-      
+      await activate(email, activationCode); // ثم ينقله المسار إلى الرئيسية
       toast.success('تم تفعيل حسابك بنجاح!');
-      window.location.href = '/dashboard';
     } catch (error) {
+      setTries(triesFrom(error));
       toast.error(error.response?.data?.detail || 'فشل التفعيل');
     } finally {
       setLoading(false);
@@ -72,7 +67,7 @@ const Activate = () => {
                   type="email"
                   placeholder={EMAIL_PLACEHOLDER}
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => { setEmail(e.target.value); setTries(null); }}
                   className="pr-10 h-12 bg-slate-800 border-slate-700 text-white text-left"
                   dir="ltr"
                   required
@@ -86,10 +81,11 @@ const Activate = () => {
                 type="text"
                 placeholder="أدخل الرمز المكوّن من 6 أرقام"
                 value={activationCode}
-                onChange={(e) => setActivationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                onChange={(e) => setActivationCode(latinDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
                 className="text-center text-2xl tracking-[0.5em] bg-slate-800 border-emerald-500/50 text-white h-14"
                 maxLength={6}
               />
+              <CodeTries tries={tries} />
             </div>
             
             <Button
@@ -119,5 +115,7 @@ const Activate = () => {
     </div>
   );
 };
+
+const Activate = () => (useIsPhone() ? <ActivatePhone /> : <ActivateDesktop />);
 
 export default Activate;

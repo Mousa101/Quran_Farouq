@@ -10,7 +10,7 @@ import { Badge } from '../components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '../components/ui/dialog';
 import { Textarea } from '../components/ui/textarea';
-import { MOSQUES, MOSQUE_OTHER, SCHOOL_GRADES, EMAIL_DOMAIN, emailLocalPart, buildEmail } from '../lib/constants';
+import { SCHOOL_GRADES, EMAIL_DOMAIN, emailLocalPart, buildEmail } from '../lib/constants';
 import {
   Users, Plus, Trash2, Edit, Search, AlertTriangle,
   UserPlus, Eye, RefreshCcw, Loader2, Key, Award, Send
@@ -56,7 +56,6 @@ const StudentManagementDesktop = () => {
     birth_date: ''
   });
 
-  const [addMosqueOther, setAddMosqueOther] = useState(false); // #5
 
   const [warningData, setWarningData] = useState({
     type: 'absence',
@@ -319,31 +318,13 @@ const StudentManagementDesktop = () => {
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label className="text-slate-300">المسجد</Label>
-                  <select
-                    value={addMosqueOther ? MOSQUE_OTHER : newStudentData.mosque_name}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === MOSQUE_OTHER) {
-                        setAddMosqueOther(true);
-                        setNewStudentData({ ...newStudentData, mosque_name: '' });
-                      } else {
-                        setAddMosqueOther(false);
-                        setNewStudentData({ ...newStudentData, mosque_name: val });
-                      }
-                    }}
-                    className="w-full h-10 px-3 rounded-md bg-slate-800 border border-slate-700 text-white"
-                  >
-                    <option value="">اختر المسجد</option>
-                    {MOSQUES.map((m) => (<option key={m} value={m}>{m}</option>))}
-                  </select>
-                  {addMosqueOther && (
-                    <Input
-                      value={newStudentData.mosque_name}
-                      onChange={(e) => setNewStudentData({ ...newStudentData, mosque_name: e.target.value })}
-                      className="bg-slate-800 border-slate-700 text-white mt-2"
-                      placeholder="اكتب اسم المسجد"
-                    />
-                  )}
+                  <Input
+                    value={newStudentData.mosque_name}
+                    onChange={(e) => setNewStudentData({ ...newStudentData, mosque_name: e.target.value })}
+                    className="bg-slate-800 border-slate-700 text-white"
+                    placeholder="اكتب اسم المسجد"
+                    autoComplete="off"
+                  />
                 </div>
                 <div className="space-y-2">
                   <Label className="text-slate-300">تاريخ الميلاد</Label>

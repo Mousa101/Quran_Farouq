@@ -6,7 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useIsPhone } from '../../hooks/useIsPhone';
 import { loginPathFor } from '../../lib/authRoutes';
 import { avatarSrc, onAvatarError } from '../../lib/avatar';
-import { moreSections } from '../../lib/phoneNav';
+import { moreSections, PROFILE_PATHS } from '../../lib/phoneNav';
 import GlobalSearch from '../../components/GlobalSearch';
 
 const ROLE_LABEL = { admin: 'مدير', sheikh: 'مشرف', student: 'طالب' };
@@ -28,20 +28,20 @@ const MorePage = () => {
     navigate(loginPathFor(role));
   };
 
-  // بطاقة الطالب تفتح ملفه
-  const hasProfile = navItems.some((i) => i.to === '/edit-profile');
-  const Who = hasProfile ? Link : 'div';
+  // بطاقة الطالب والمشرف تفتح ملفه
+  const profile = navItems.find((i) => PROFILE_PATHS.includes(i.to))?.to;
+  const Who = profile ? Link : 'div';
 
   return (
     <div className="space-y-5" data-testid="more-page">
       {user.role === 'admin' && <GlobalSearch autoFocus={!!state?.search} />}
 
       <div className="rounded-2xl border border-border bg-card p-3 flex items-center gap-3">
-        <Who {...(hasProfile ? { to: '/edit-profile', 'data-testid': 'more-profile' } : {})} className="flex-1 min-w-0 flex items-center gap-3">
+        <Who {...(profile ? { to: profile, 'data-testid': 'more-profile' } : {})} className="flex-1 min-w-0 flex items-center gap-3">
           <img src={avatarSrc(user.profile_image, user.role)} onError={onAvatarError(user.role)} alt="" className="w-12 h-12 rounded-full object-cover" />
           <span className="flex-1 min-w-0">
             <span className="block font-bold text-foreground truncate">{user.name}</span>
-            <span className="text-xs text-muted-foreground flex items-center">{hasProfile ? <>ملفي وبياناتي<ChevronLeft className="w-3.5 h-3.5" /></> : user.is_assistant ? 'مدير مساعد' : ROLE_LABEL[user.role]}</span>
+            <span className="text-xs text-muted-foreground flex items-center">{profile ? <>ملفي وبياناتي<ChevronLeft className="w-3.5 h-3.5" /></> : user.is_assistant ? 'مدير مساعد' : ROLE_LABEL[user.role]}</span>
           </span>
         </Who>
         <button type="button" onClick={toggleTheme} aria-label={isDark ? 'الوضع الفاتح' : 'الوضع الداكن'} data-testid="theme-toggle-btn"

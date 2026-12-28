@@ -18,7 +18,7 @@ const NotificationsPhone = () => {
   const { user } = useAuth();
   const { refreshUnread } = useShell();
   const [seen, setSeen] = useState([]); // قُرئت الآن، قبل أن يردّ الخادم
-  const [busy, save] = useSave();
+  const [busy, save] = useSave({ many: true });
   const { data, failed, load } = usePageData(`${user.id}:notifications`, () => axios.get(`${API}/notifications`).then((r) => r.data));
   if (!data) return failed ? <LoadFailed /> : <Loading rows={[84, 84, 84, 84]} testId="notifications-loading" />;
 

@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import axios from 'axios';
-import { Clock, Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import { useKeyboardOpen } from '../../hooks/useKeyboardOpen';
 import { useLast, usePageData, useSave } from '../../hooks/usePhonePage';
 import ConfirmSheet from './ConfirmSheet';
-import { FormCard, FormRow, Stepper, SwitchRow, TextField } from './FormParts';
+import { FormCard, FormRow, Stepper, SwitchRow, TextField, TimeField } from './FormParts';
 import { card, LoadFailed, Section } from './HomeParts';
 import { Loading, Pick, secondary } from './ListParts';
 import PhoneSheet, { AMBER, MainButton, RED } from './PhoneSheet';
@@ -24,20 +24,13 @@ const windowOf = (s) => ({
   submission_end_day: s.submission_end_day || 'saturday', submission_end_time: s.submission_end_time || '08:50',
   allow_late_submission: s.allow_late_submission ?? true,
 });
-// 21:00 ← 9:00 مساءً
-const clock = (time) => { const [h, m] = time.split(':'); return `${h % 12 || 12}:${m} ${h < 12 ? 'صباحًا' : 'مساءً'}`; };
 
 const When = ({ label, id, day, time, onDay, onTime }) => (
   <div className="px-4 py-3 space-y-2">
     <p className="font-medium text-foreground">{label}</p>
     <div className="grid grid-cols-2 gap-2">
       <Pick value={day} onChange={onDay} options={DAYS} label={`${label}: اليوم`} testId={`${id}-day`} />
-      <span className="relative h-11 px-3 rounded-xl border border-border bg-card text-foreground font-bold flex items-center justify-between gap-2">
-        {clock(time)}<Clock className="w-4 h-4 text-muted-foreground" />
-        <input type="time" value={time} onChange={(e) => { if (e.target.value) onTime(e.target.value); }} aria-label={`${label}: الساعة`} data-testid={`${id}-time`}
-          onClick={(e) => { if (window.matchMedia('(pointer: fine)').matches) e.currentTarget.showPicker?.(); }}
-          className="absolute inset-0 w-full h-full opacity-0" />
-      </span>
+      <TimeField id={`${id}-time`} label={`${label}: الساعة`} value={time} onChange={(v) => { if (v) onTime(v); }} className="" />
     </div>
   </div>
 );

@@ -6,9 +6,14 @@ import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import { useKept, useLast, useOpenItem, usePageData, useSave } from '../../hooks/usePhonePage';
 import { countAr } from '../../lib/arabicCount';
+import { convoQuery } from '../../lib/chat';
+import { localPhone } from '../../lib/constants';
 import { jordanToday } from '../../lib/day';
+import { isNativeApp } from '../../lib/nativeApp';
+import { can } from '../../lib/permissions';
 import { formatDate } from '../../lib/utils';
 import ConfirmSheet from './ConfirmSheet';
+import { CallRows, MessageRow, optionBox } from './ContactRows';
 import { DateField, FormCard, FormRow, TextArea } from './FormParts';
 import { card, LoadFailed } from './HomeParts';
 import { Empty, Loading, Pick, SearchBox, Segments, Tiles } from './ListParts';
@@ -17,6 +22,17 @@ import PhoneSheet, { AMBER, MainButton, RED, SideButton } from './PhoneSheet';
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const METHODS = ['اتصال', 'واتساب', 'رسالة', 'زيارة', 'لقاء في المركز', 'أخرى'];
 const get = (path, params) => axios.get(`${API}${path}`, { params }).then((r) => r.data || []);
+
+// أرقام الطالب المكتوبة: [[صاحبه، الرقم]]. الرقم المشترك (هاتف الأب مكتوب للطالب أيضًا) مرة واحدة
+const numbersOf = (r) => {
+  const byNumber = new Map();
+  const parents = r.father_phone || r.mother_phone;
+  [['الأب', r.father_phone], ['الأم', r.mother_phone], ['ولي الأمر', !parents && r.parent_phone], ['الطالب', r.student_phone]].forEach(([who, phone]) => {
+    const number = localPhone(phone || '');
+    if (number) byNumber.set(number, [...(byNumber.get(number) || []), who]);
+  });
+  return [...byNumber].map(([number, who]) => [who.join(' و'), number]);
+};
 
 const status = (r) => {
   const c = r.last_contact;
@@ -49,7 +65,7 @@ const ContactForm = ({ open, row, onClose, onSaved }) => {
   );
 };
 
-// الطالب: الاتصال بأهله، وسجل ما سبق
+// الطالب: رسالة في التطبيق أو اتصال بمن له رقم، وسجل ما سبق
 const ContactSheet = ({ row, open, onClose, onChanged }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -58,6 +74,8 @@ const ContactSheet = ({ row, open, onClose, onChanged }) => {
   const [removing, setRemoving] = useState(null);
   const [busy, save] = useSave();
   const refresh = () => Promise.all([load(), onChanged()]);
+  // المشرف في محادثته مع الطالب، والإدارة في محادثتها الخاصة معه
+  const openChat = () => navigate(`/chat?${convoQuery({ type: user.role === 'admin' ? 'student_admin' : 'student_room', student_id: row.student_id })}`, { state: { name: row.student_name } });
   const remove = () => save(async () => {
     await axios.delete(`${API}/parent-contacts/${removing.id}`);
     toast.success('حُذف التسجيل');
@@ -72,12 +90,10 @@ const ContactSheet = ({ row, open, onClose, onChanged }) => {
           <SideButton onClick={() => navigate(`/student/${row.student_id}`)} data-testid="contact-student"><User className="w-5 h-5" />صفحته</SideButton>
         </>
       )}>
-      {row.parent_phone ? (
-        <a href={`tel:${row.parent_phone}`} data-testid="contact-call" className="h-14 px-4 rounded-2xl border border-border bg-background/40 flex items-center justify-between gap-3 active:bg-muted">
-          <span className="font-bold text-brand flex items-center gap-2"><Phone className="w-5 h-5" />اتصال بولي الأمر</span>
-          <span dir="ltr" className="font-bold text-foreground">{row.parent_phone}</span>
-        </a>
-      ) : <p className="px-1 text-sm text-muted-foreground">لا يوجد رقم مسجّل لولي الأمر.</p>}
+      <div className={optionBox} data-testid="contact-options">
+        {can(user, 'chat') && <MessageRow onClick={openChat} hint="لحساب الطالب" />}
+        <CallRows numbers={numbersOf(row)} whatsapp={isNativeApp()} />
+      </div>
       {failed && !history && <LoadFailed />}
       {!history ? !failed && <Loading rows={[72, 72]} /> : history.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">لم يُسجّل أي تواصل بعد</p> : (
         <ul className="rounded-2xl border border-border bg-background/40 divide-y divide-border" data-testid="contact-history">
@@ -101,6 +117,16 @@ const ContactSheet = ({ row, open, onClose, onChanged }) => {
   );
 };
 
+// زر الاتصال السريع في القائمة: رقم واحد يتصل مباشرة، وأكثر من رقم يسأل بمن
+const callButton = 'w-12 h-12 ml-1 rounded-xl flex items-center justify-center text-brand shrink-0 active:bg-muted';
+const QuickCall = ({ row, onChoose }) => {
+  const numbers = numbersOf(row);
+  const label = `اتصال: ${row.student_name}`;
+  if (!numbers.length) return <span className="w-12 ml-1 text-center text-[11px] leading-4 text-muted-foreground shrink-0" data-testid="contact-row-none">لا يوجد رقم</span>;
+  if (numbers.length === 1) return <a href={`tel:${numbers[0][1]}`} aria-label={label} data-testid="contact-row-call" className={callButton}><Phone className="w-5 h-5" /></a>;
+  return <button type="button" onClick={onChoose} aria-label={label} data-testid="contact-row-call" className={callButton}><Phone className="w-5 h-5" /></button>;
+};
+
 // ملف التواصل مع الأهل في الجوال: من لم نتواصل مع أهله أولًا، والضغط يفتح الاتصال والسجل والتسجيل
 const ContactsPhone = () => {
   const { user } = useAuth();
@@ -119,6 +145,8 @@ const ContactsPhone = () => {
   const list = inGroup.filter((r) => (!view || done(r) === (view === 'done')) && r.student_name.includes(search.trim()));
   const current = rows.find((r) => r.student_id === openId);
   const last = useLast(current);
+  const [calling, setCalling] = useState(null); // نختار أي رقم نتصل به
+  const lastCalling = useLast(calling);
 
   return (
     <div className="space-y-3" data-testid="contacts-phone">
@@ -143,13 +171,18 @@ const ContactsPhone = () => {
                         {r.last_contact?.notes && <span className="block truncate text-xs leading-5 text-muted-foreground">{r.last_contact.notes}</span>}
                       </span>
                     </button>
-                    {r.parent_phone && <a href={`tel:${r.parent_phone}`} aria-label={`اتصال بولي أمر ${r.student_name}`} data-testid="contact-row-call" className="w-12 h-12 ml-1 rounded-xl flex items-center justify-center text-brand shrink-0 active:bg-muted"><Phone className="w-5 h-5" /></a>}
+                    <QuickCall row={r} onChoose={() => setCalling(r)} />
                   </li>
                 );
               })}
             </ul>
           )}
         </>
+      )}
+      {lastCalling && (
+        <PhoneSheet open={!!calling} onClose={() => setCalling(null)} title="بمن تتصل؟" subtitle={lastCalling.student_name} testId="contact-choose">
+          <div className={optionBox}><CallRows numbers={numbersOf(lastCalling)} onCall={() => setCalling(null)} /></div>
+        </PhoneSheet>
       )}
       {last && <ContactSheet row={last} open={!!current} onClose={close} onChanged={load} />}
     </div>

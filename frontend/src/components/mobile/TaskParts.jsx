@@ -3,11 +3,12 @@ import { Link } from 'react-router-dom';
 import { CalendarDays, CheckCircle2, ChevronLeft, Circle, CircleDot, ClipboardCheck, Loader2, Pencil, PlayCircle, RotateCcw, Trash2, WifiOff } from 'lucide-react';
 import { addDays, format, parseISO } from 'date-fns';
 import { RichText } from '../RichText';
+import TaskFiles, { filesText } from '../TaskFiles';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../ui/sheet';
 import { jordanToday } from '../../lib/day';
 import { CATEGORY_COLORS } from '../../lib/taskCategories';
 import { TASK_PRIORITY, TASK_STATUS } from '../../lib/tasks';
-import { formatDate } from '../../lib/utils';
+import { formatClock, formatDate } from '../../lib/utils';
 import { keepVisible } from './FormParts';
 
 // أجزاء صفحتي «المهام» (المدير) و«مهامي» (المشرف) في الجوال
@@ -81,6 +82,7 @@ export const TaskRow = ({ task: t, own, onCheck, onOpen }) => {
     !done && t.priority === 'high' && ['أولوية عالية', RED],
     !done && t.priority === 'low' && ['أولوية منخفضة', ''],
     t.batch && [`مشتركة ${t.batch.done}/${t.batch.count}`, ''],
+    t.files?.length > 0 && [filesText(t.files), 'text-brand'],
   ].filter(Boolean);
   const line = (parts) => parts.length > 0 && (
     <span className="block text-xs leading-5 text-muted-foreground">
@@ -105,6 +107,19 @@ export const TaskRow = ({ task: t, own, onCheck, onOpen }) => {
     </li>
   );
 };
+
+// أولوية المهمة أو بند المحضر، سطر في نموذج
+export const PriorityRow = ({ value, onChange, testId }) => (
+  <div className="min-h-[60px] px-4 py-2 flex items-center justify-between gap-3" role="group" aria-label="الأولوية">
+    <span className="font-medium text-foreground">الأولوية</span>
+    <span className="flex gap-1.5">
+      {['low', 'normal', 'high'].map((k) => (
+        <button key={k} type="button" aria-pressed={value === k} onClick={() => onChange(k)} data-testid={`${testId}-${k}`}
+          className={`h-11 px-2 min-[340px]:px-3 rounded-xl border text-sm font-bold ${value === k ? 'btn-brand border-transparent' : 'border-border bg-card text-foreground'}`}>{TASK_PRIORITY[k].label}</button>
+      ))}
+    </span>
+  </div>
+);
 
 const Info = ({ label, children }) => (
   <div className="min-h-[48px] px-4 py-2.5 flex items-start justify-between gap-4">
@@ -148,6 +163,7 @@ export const TaskSheet = ({ task: t, open, onClose, own, onStatus, onEdit, onDel
           )}
 
           {t.details && <div className="rounded-2xl border border-border bg-background/40 p-4"><RichText text={t.details} className="text-foreground break-words" /></div>}
+          <TaskFiles files={t.files} />
           {t.note && !noting && (
             <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm">
               <p className={`text-xs font-bold mb-1 ${AMBER}`}>{own ? 'ملاحظتي للإدارة' : 'ملاحظة المشرف'}</p>
@@ -210,7 +226,7 @@ export const NextMeeting = ({ meeting: m }) => (
     <CalendarDays className="w-5 h-5 text-brand shrink-0" />
     <span className="flex-1 min-w-0">
       <span className="block text-sm font-bold text-foreground truncate">{m.title}</span>
-      <span className="block text-xs text-muted-foreground">الاجتماع القادم: {formatDate(m.date, { withWeekday: true })}{m.time ? ` الساعة ${m.time}` : ''}</span>
+      <span className="block text-xs text-muted-foreground">الاجتماع القادم: {formatDate(m.date, { withWeekday: true })}{m.time ? ` الساعة ${formatClock(m.time)}` : ''}</span>
     </span>
     <ChevronLeft className="w-4 h-4 text-muted-foreground shrink-0" />
   </Link>

@@ -1,15 +1,16 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { ChevronLeft, FileBarChart, FileDown, Loader2, Users } from 'lucide-react';
+import { ChevronLeft, FileBarChart, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useKept, usePageData, useSave } from '../../hooks/usePhonePage';
+import { useKept, usePageData } from '../../hooks/usePhonePage';
 import { countAr } from '../../lib/arabicCount';
 import { jordanToday } from '../../lib/day';
 import { dateOfWeekDay, getCurrentWeekStart, toYmd } from '../../lib/trackingWeek';
 import { DateField, FormCard, FormRow, shortDate } from './FormParts';
 import { card, Hero, HeroFigures, LoadFailed } from './HomeParts';
-import { Empty, Loading, Pick, secondary } from './ListParts';
+import { Empty, Loading, Pick } from './ListParts';
 import { AMBER, RED } from './PhoneSheet';
+import { ExcelButton } from './StatsParts';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -63,16 +64,8 @@ const StudentRow = ({ row: r }) => {
 
 const Report = ({ group, from, to }) => {
   const { user } = useAuth();
-  const [exporting, exportFile] = useSave();
   const params = { group_id: group, date_from: from, date_to: to };
   const { data, failed } = usePageData(`${user.id}:group-report:${group}:${from}:${to}`, () => axios.get(`${API}/reports/group-report`, { params }).then((r) => r.data));
-  const download = () => exportFile(async () => {
-    const res = await axios.get(`${API}/reports/group-report/export`, { params, responseType: 'blob' });
-    const link = document.createElement('a');
-    link.href = window.URL.createObjectURL(new Blob([res.data]));
-    link.download = `تقرير_${data.group.name}_${from}_${to}.xlsx`;
-    link.click();
-  }, 'لم يُحمّل الملف');
 
   if (!data) return failed ? <LoadFailed /> : <Loading rows={[150, 110, 110, 110]} testId="report-loading" />;
   const { summary: s, rows } = data;
@@ -88,7 +81,7 @@ const Report = ({ group, from, to }) => {
             <p className="mt-3 text-sm opacity-90" data-testid="report-sheets">{s.sheets_expected ? `ورق المتابعة: سُلّم ${s.sheets_submitted} من ${s.sheets_expected}` : 'ورق هذه الفترة لم يحن تسليمه بعد'}</p>
           </Hero>
           <ul className={`${card} divide-y divide-border overflow-hidden`} data-testid="report-list">{rows.map((r) => <StudentRow key={r.student_id} row={r} />)}</ul>
-          <button type="button" onClick={download} disabled={exporting} data-testid="report-excel" className={`${secondary} w-full`}>{exporting ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileDown className="w-5 h-5 text-brand" />}تحميل Excel</button>
+          <ExcelButton path="/reports/group-report/export" params={params} name={`تقرير_${data.group.name}_${from}_${to}`} testId="report-excel" />
         </>
       )}
     </>
@@ -98,7 +91,8 @@ const Report = ({ group, from, to }) => {
 // تقرير الشعبة في الجوال: الصلاة والجلوس مع القرآن (من ورق المتابعة) والحضور لكل طالب في فترة
 const GroupReportPhone = () => {
   const { user } = useAuth();
-  const [picked, setGroup] = useKept('report-group', '');
+  const [params] = useSearchParams();
+  const [picked, setGroup] = useKept('report-group', params.get('group') || '');
   const [period, setPeriod] = useKept('report-period', 'month');
   const [custom, setCustom] = useKept('report-custom', ['', '']);
   const { data: groups, failed } = usePageData(`${user.id}:group-names`, () => axios.get(`${API}/groups`).then((r) => r.data));

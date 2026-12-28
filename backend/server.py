@@ -1,14 +1,17 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+import asyncio
 import os
+import secrets
 import logging
 import uuid
 import io
 from pathlib import Path
 from typing import List, Optional, Dict, Any
+from urllib.parse import quote
 from datetime import datetime, timezone, timedelta
 import xlsxwriter
 
@@ -158,9 +161,7 @@ async def generate_registration_code(data: RegistrationCodeCreate, current_user:
     if data.role not in ["sheikh", "admin", "student"]:
         raise HTTPException(status_code=400, detail="الدور يجب أن يكون sheikh أو admin أو student")
     
-    # Generate 6-digit code
-    import random
-    code = ''.join([str(random.randint(0, 9)) for _ in range(6)])
+    code = _new_activation_code()
     
     # Save code
     code_doc = {
@@ -324,8 +325,7 @@ async def _login(credentials: UserLogin, role: Optional[str] = None):
             detail=f"هذا ليس حساب {LOGIN_ROLE_LABELS[role]} — استخدم رابط الدخول الخاص بحسابك"
         )
 
-    # Check if student account is activated
-    if user.get("role") == "student" and not user.get("is_activated", True):
+    if _awaiting_activation(user):
         raise HTTPException(
             status_code=403, 
             detail="حسابك غير مفعّل بعد. يرجى إدخال رمز التفعيل من الإدارة"
@@ -375,10 +375,6 @@ async def user_register(data: StudentRegistrationRequest):
     valid_roles = ["student", "sheikh", "admin"]
     role = data.role if data.role in valid_roles else "student"
     
-    # Generate activation code (6 digits)
-    import random
-    activation_code = ''.join([str(random.randint(0, 9)) for _ in range(6)])
-    
     # Create user (not activated)
     user_dict = {
         "id": str(uuid.uuid4()),
@@ -387,13 +383,14 @@ async def user_register(data: StudentRegistrationRequest):
         "role": role,
         "is_active": False,
         "is_activated": False,
-        "activation_code": activation_code,
+        "activation_code": _new_activation_code(),
         "student_phone": data.student_phone,
         "father_phone": data.father_phone,
         "mother_phone": data.mother_phone,
         "mosque_name": data.mosque_name,
         "school_name": data.school_name,
         "school_grade": data.school_grade,
+        "school_average": data.school_average,
         "birth_date": data.birth_date,
         "join_date": data.join_date,
         "profile_image": data.profile_image,
@@ -426,9 +423,20 @@ async def student_register(data: StudentRegistrationRequest):
     data.role = "student"
     return await user_register(data)
 
+MAX_CODE_TRIES = 5  # ثم يتوقف الرمز حتى تعطي الإدارة رمزًا جديدًا أو تفعّل الحساب
+
+
+def _new_activation_code() -> str:
+    return f"{secrets.randbelow(10 ** 6):06d}"
+
+
+def _code_refused(status_code: int, detail: str, left: int) -> JSONResponse:
+    return JSONResponse({"detail": detail, "attempts_left": left, "attempts_max": MAX_CODE_TRIES}, status_code)
+
+
 @api_router.post("/auth/activate")
 async def activate_account(data: ActivationRequest):
-    """Activate student account with code"""
+    """تفعيل الحساب بالرمز، بعدد محاولات محدود (الرمز 6 أرقام ويمكن تخمينه)."""
     user = await db.users.find_one({"email": data.email}, {"_id": 0})
     
     if not user:
@@ -437,13 +445,22 @@ async def activate_account(data: ActivationRequest):
     if user.get("is_activated", True):
         raise HTTPException(status_code=400, detail="الحساب مفعل بالفعل")
     
+    # تُحسب المحاولة قبل فحص الرمز وفي خطوة واحدة، فلا تتجاوز الحدَّ طلباتٌ متزامنة
+    counted = await db.users.update_one(
+        {"id": user["id"], "is_activated": False, "activation_attempts": {"$not": {"$gte": MAX_CODE_TRIES}}},
+        {"$inc": {"activation_attempts": 1}})
+    user = await db.users.find_one({"id": user["id"]}, {"_id": 0}) or {}
+    if user.get("is_activated", True):
+        raise HTTPException(status_code=400, detail="الحساب مفعل بالفعل")
+    if counted.modified_count == 0:
+        return _code_refused(429, "توقف رمز التفعيل بعد محاولات خاطئة كثيرة", 0)
     if user.get("activation_code") != data.activation_code:
-        raise HTTPException(status_code=400, detail="رمز التفعيل غير صحيح")
+        return _code_refused(400, "رمز التفعيل غير صحيح", max(0, MAX_CODE_TRIES - user["activation_attempts"]))
     
     # Activate the account
     await db.users.update_one(
-        {"email": data.email},
-        {"$set": {"is_activated": True, "is_active": True, "activation_code": None}}
+        {"id": user["id"]},
+        {"$set": {"is_activated": True, "is_active": True, "activation_code": None}, "$unset": {"activation_attempts": ""}}
     )
     
     # Create token for auto-login
@@ -495,9 +512,13 @@ async def admin_reset_password(data: PasswordResetRequest, current_user: dict = 
     if not user:
         raise HTTPException(status_code=404, detail="المستخدم غير موجود")
 
-    # المدير المساعد لا يغيّر كلمة مرور أي حساب مدير (منع تصعيد الصلاحيات)
-    if user.get("role") == "admin" and await is_assistant_admin(current_user):
-        raise HTTPException(status_code=403, detail=OWNER_ONLY_DETAIL)
+    # المدير المساعد لا يغيّر كلمة مرور أي حساب مدير (منع تصعيد الصلاحيات)، ولا حسابًا خارج أقسامه
+    me = await db.users.find_one({"id": current_user["user_id"]}, {"_id": 0, "is_assistant": 1, "permissions": 1})
+    if me and me.get("is_assistant"):
+        if user.get("role") == "admin":
+            raise HTTPException(status_code=403, detail=OWNER_ONLY_DETAIL)
+        if {"student": "students", "sheikh": "sheikhs"}.get(user.get("role")) not in (me.get("permissions") or []):
+            raise HTTPException(status_code=403, detail="ليست لديك صلاحية لهذا القسم")
     
     # Validate new password
     if len(data.new_password) < 6:
@@ -569,7 +590,7 @@ ASSISTANT_RULES = [
     ("/admin/sheikhs", ("sheikhs",), ()),
     ("/admin/sheikh", ("sheikhs",), ()),
     ("/sheikh", ("sheikhs",), ()),
-    ("/export/teachers", ("sheikhs",), ()),
+    ("/export/teachers", ("sheikhs", "statistics"), ()),
     ("/reports/teachers", ("sheikhs", "statistics"), ()),
     ("/reports/late-sheikhs", ("sheikhs",), ()),
     ("/groups", ("groups",), ()),
@@ -651,9 +672,17 @@ def assistant_can_access(method: str, path: str, permissions) -> bool:
 APP_SESSION_DAYS = 30
 
 
+def _awaiting_activation(user: dict) -> bool:
+    """حساب سجّله صاحبه ولم تعتمده الإدارة بعد. المشرف والمدير ينتظران ما دام معهما رمز تفعيل لم يُستخدم؛
+    ومن أُنشئ حسابه برمز تسجيل من الإدارة (register-with-code) معتمد من الأصل ولا رمز تفعيل له."""
+    if user.get("is_activated", True):
+        return False
+    return user.get("role") == "student" or bool(user.get("activation_code"))
+
+
 def _account_blocked(user: dict) -> bool:
-    """نفس شروط تسجيل الدخول: طالب غير مفعّل، أو مدير مساعد موقوف."""
-    if user.get("role") == "student" and not user.get("is_activated", True):
+    """نفس شروط تسجيل الدخول: حساب غير مفعّل، أو مدير مساعد موقوف."""
+    if _awaiting_activation(user):
         return True
     return bool(user.get("is_assistant") and user.get("is_active") is False)
 
@@ -662,7 +691,7 @@ async def check_app_session(payload: dict):
     """جلسة التطبيق طويلة، فلا نكتفي بصلاحية التوكن: الحساب ودوره وكلمة مروره كما كانت عند إصدارها."""
     user = await db.users.find_one(
         {"id": payload.get("user_id")},
-        {"_id": 0, "role": 1, "is_activated": 1, "is_assistant": 1, "is_active": 1, "password_hash": 1})
+        {"_id": 0, "role": 1, "is_activated": 1, "activation_code": 1, "is_assistant": 1, "is_active": 1, "password_hash": 1})
     if (not user or user.get("role") != payload.get("role") or _account_blocked(user)
             or _password_mark(user) != payload.get("app")):
         raise HTTPException(status_code=401, detail="انتهت الجلسة، سجّل الدخول من جديد")
@@ -683,9 +712,11 @@ async def enforce_assistant_permissions(request: Request):
         return
     user = await db.users.find_one(
         {"id": payload.get("user_id")},
-        {"_id": 0, "role": 1, "is_assistant": 1, "is_active": 1, "permissions": 1})
+        {"_id": 0, "role": 1, "is_activated": 1, "activation_code": 1, "is_assistant": 1, "is_active": 1, "permissions": 1})
     if not user or user.get("role") != "admin":
         raise HTTPException(status_code=401, detail="الحساب غير موجود")
+    if _awaiting_activation(user):  # جلسة موقع أُصدرت قبل اشتراط التفعيل
+        raise HTTPException(status_code=401, detail="حسابك غير مفعّل بعد")
     if not user.get("is_assistant"):
         return
     if user.get("is_active") is False:
@@ -958,6 +989,9 @@ async def get_pending_registrations(current_user: dict = Depends(get_current_use
         {"_id": 0, "password_hash": 0}
     ).to_list(100)
     
+    for u in pending:
+        u["code_stopped"] = u.get("activation_attempts", 0) >= MAX_CODE_TRIES
+    
     # Group by role
     students = [u for u in pending if u.get("role") == "student"]
     sheikhs = [u for u in pending if u.get("role") == "sheikh"]
@@ -969,6 +1003,24 @@ async def get_pending_registrations(current_user: dict = Depends(get_current_use
         "admins": admins,
         "total": len(pending)
     }
+
+@api_router.post("/admin/pending-registrations/{user_id}/new-code")
+async def renew_activation_code(user_id: str, current_user: dict = Depends(get_current_user)):
+    """رمز تفعيل جديد بمحاولات جديدة، لمن توقف رمزه."""
+    ensure_role(current_user, "admin", "غير مصرح لك")
+    user = await db.users.find_one({"id": user_id, "is_activated": False}, {"_id": 0, "role": 1, "name": 1})
+    if not user:
+        raise HTTPException(status_code=404, detail="الطلب غير موجود، أو فُعّل الحساب من قبل")
+    # كتفعيل الحساب: المدير المساعد لا يفتح حساب مدير
+    if user.get("role") == "admin" and await is_assistant_admin(current_user):
+        raise HTTPException(status_code=403, detail=OWNER_ONLY_DETAIL)
+    code = _new_activation_code()
+    await db.users.update_one({"id": user_id, "is_activated": False},
+                              {"$set": {"activation_code": code}, "$unset": {"activation_attempts": ""}})
+    await log_admin_action(current_user, "activation_code_new", user.get("role"), user_id, user.get("name"),
+                           "رمز تفعيل جديد بعد توقف السابق")
+    return {"activation_code": code}
+
 
 @api_router.delete("/admin/pending-registrations/{user_id}")
 async def reject_pending_registration(user_id: str, current_user: dict = Depends(get_current_user)):
@@ -1081,7 +1133,7 @@ async def update_my_profile(data: UserProfileUpdate, current_user: dict = Depend
         update_data["profile_image"] = data.profile_image
     if data.specialization is not None:
         update_data["specialization"] = data.specialization
-    if data.experience_years is not None:
+    if "experience_years" in data.model_fields_set:  # فارغة: يمسحها المشرف
         update_data["experience_years"] = data.experience_years
     
     if update_data:
@@ -1673,6 +1725,7 @@ DB_INDEXES = {
                     [("student_id", 1), ("record_date", -1)],
                     [("student_id", 1), ("did_not_recite", 1)]],
     "recitations_archives": [[("student_id", 1)], [("term_id", 1)]],
+    "hifz_history": [[("student_id", 1)]],
     "parent_contacts": [[("student_id", 1)], [("contact_date", -1)]],
     "lesson_observations": [[("id", 1)], [("sheikh_id", 1), ("date", -1)], [("group_id", 1)]],
     "attendance": [[("student_id", 1)], [("term_id", 1)], [("group_id", 1)],
@@ -1702,7 +1755,8 @@ DB_INDEXES = {
     "announcements": [[("id", 1)]],
     "meetings": [[("id", 1)], [("date", -1)]],
     "meeting_items": [[("id", 1)], [("meeting_id", 1)], [("task_id", 1)]],
-    "admin_tasks": [[("id", 1)], [("assignee_id", 1), ("status", 1)], [("meeting_id", 1)], [("due_date", 1)], [("batch_id", 1)]],
+    "admin_tasks": [[("id", 1)], [("assignee_id", 1), ("status", 1)], [("meeting_id", 1)], [("due_date", 1)], [("batch_id", 1)], [("files.id", 1)]],
+    "task_files": [[("id", 1)], [("created_at", 1)]],
     "audit_logs": [[("action", 1)], [("created_at", -1)]],
     "warnings": [[("student_id", 1)], [("student_id", 1), ("created_at", -1)]],
     "admin_bonus_grants": [[("student_id", 1)], [("student_id", 1), ("created_at", -1)]],
@@ -1740,10 +1794,13 @@ async def _ensure_indexes():
 
 
 async def _backfill_group_sheikh_ids():
-    """المجموعات القديمة لها sheikh_id فقط — نملأ sheikh_ids منه لتعمل استعلامات تعدد المشرفين."""
+    """sheikh_ids فيها كل مشرفي المجموعة، وعليها كل الاستعلامات. نكملها للمجموعات القديمة (لها sheikh_id فقط)،
+    ولمن أُسندت له مجموعة عند إضافته قبل إصلاح ذلك (كُتب في sheikh_id وحده فلم تظهر له)."""
     try:
-        async for g in db.groups.find({"sheikh_ids": {"$exists": False}}, {"_id": 0, "id": 1, "sheikh_id": 1}):
-            await db.groups.update_one({"id": g["id"]}, {"$set": {"sheikh_ids": group_sheikh_ids(g)}})
+        async for g in db.groups.find({}, {"_id": 0, "id": 1, "sheikh_id": 1, "sheikh_ids": 1}):
+            ids = group_sheikh_ids(g)
+            if g.get("sheikh_ids") != ids:
+                await db.groups.update_one({"id": g["id"]}, {"$set": {"sheikh_ids": ids}})
     except Exception as e:
         logger.error(f"backfill group sheikh_ids failed: {e}")
 
@@ -2597,57 +2654,60 @@ async def teachers_report(term_id: Optional[str] = None, current_user: dict = De
     """A2 — مؤشرات أداء لكل مشرف: عدد طلابه، نسبة الحضور، التسميعات، الصفحات، متوسط النقاط، نسبة تسليم المتابعة."""
     ensure_role(current_user, "admin", "غير مصرح لك")
     sheikhs = await db.users.find({"role": "sheikh"}, {"_id": 0, "id": 1, "name": 1}).to_list(1000)
-    groups = await db.groups.find({}, {"_id": 0, "id": 1, "sheikh_id": 1}).to_list(3000)
+    groups = await db.groups.find({}, {"_id": 0, "id": 1, "sheikh_id": 1, "sheikh_ids": 1}).to_list(3000)
     students = await db.users.find({"role": "student"}, {"_id": 0, "id": 1, "group_id": 1}).to_list(5000)
     sids = [s["id"] for s in students]
 
-    group_sheikh = {g["id"]: g.get("sheikh_id") for g in groups}
-    student_sheikh = {s["id"]: group_sheikh.get(s.get("group_id")) for s in students}
+    # طالب المجموعة التي لها أكثر من مشرف يُحسب لكل واحد منهم
+    group_sheikhs = {g["id"]: group_sheikh_ids(g) for g in groups}
+    student_sheikhs = {s["id"]: group_sheikhs.get(s.get("group_id"), []) for s in students}
 
     att_q = {"student_id": {"$in": sids}}
     rec_q = {"student_id": {"$in": sids}, "did_not_recite": {"$ne": True}}
     track_q = {"student_id": {"$in": sids}}
     if term_id:
-        att_q["term_id"] = rec_q["term_id"] = track_q["term_id"] = term_id
+        att_q["term_id"] = rec_q["term_id"] = term_id
+        # ورق المتابعة لا يُحفظ معه الفصل، فهو كله للفصل الحالي
+        if term_id != await get_active_term_id():
+            track_q["term_id"] = term_id
     atts = await db.attendance.find(att_q, {"_id": 0, "student_id": 1, "status": 1}).to_list(200000)
     recs = await db.recitations.find(rec_q, {"_id": 0, "student_id": 1, "new_pages": 1, "pages_count": 1, "recitation_type": 1}).to_list(200000)
     pts = await db.student_points.find({"student_id": {"$in": sids}}, {"_id": 0, "student_id": 1, "total_points": 1}).to_list(200000)
     tracks = await db.tracking_sheets.find(track_q, {"_id": 0, "student_id": 1}).to_list(200000)
 
     agg = {sh["id"]: {"id": sh["id"], "name": sh["name"], "students": 0, "present": 0, "att_total": 0,
-                      "recitations": 0, "pages": 0, "points_sum": 0, "points_n": 0, "tracked": set()} for sh in sheikhs}
+                      "recitations": 0, "pages": 0, "points_sum": 0, "tracked": set()} for sh in sheikhs}
+    def sheikhs_of(student_id):
+        return [agg[i] for i in student_sheikhs.get(student_id, []) if i in agg]
+
     for s in students:
-        sh = student_sheikh.get(s["id"])
-        if sh in agg:
-            agg[sh]["students"] += 1
+        for sh in sheikhs_of(s["id"]):
+            sh["students"] += 1
     for a in atts:
-        sh = student_sheikh.get(a["student_id"])
-        if sh in agg:
-            agg[sh]["att_total"] += 1
+        for sh in sheikhs_of(a["student_id"]):
+            sh["att_total"] += 1
             if a.get("status") == "present":
-                agg[sh]["present"] += 1
+                sh["present"] += 1
     for r in recs:
-        sh = student_sheikh.get(r["student_id"])
-        if sh in agg:
-            agg[sh]["recitations"] += 1
-            agg[sh]["pages"] += _new_pages_of(r)
+        for sh in sheikhs_of(r["student_id"]):
+            sh["recitations"] += 1
+            sh["pages"] += _new_pages_of(r)
     for p in pts:
-        sh = student_sheikh.get(p["student_id"])
-        if sh in agg:
-            agg[sh]["points_sum"] += p.get("total_points", 0)
-            agg[sh]["points_n"] += 1
+        for sh in sheikhs_of(p["student_id"]):
+            sh["points_sum"] += p.get("total_points", 0) or 0
     for t in tracks:
-        sh = student_sheikh.get(t["student_id"])
-        if sh in agg:
-            agg[sh]["tracked"].add(t["student_id"])
+        for sh in sheikhs_of(t["student_id"]):
+            sh["tracked"].add(t["student_id"])
 
     result = []
     for a in agg.values():
         result.append({
             "id": a["id"], "name": a["name"], "students": a["students"],
             "attendance_rate": round(a["present"] / a["att_total"] * 100, 1) if a["att_total"] else 0,
+            "attendance_records": a["att_total"],  # صفر: لم يُسجَّل حضور بعد، فالنسبة لا تعني شيئًا
             "recitations": a["recitations"], "pages": a["pages"],
-            "avg_points": round(a["points_sum"] / a["points_n"], 1) if a["points_n"] else 0,
+            # على كل طلابه، كمتوسط المجموعة في /rankings/admin
+            "avg_points": round(a["points_sum"] / a["students"], 1) if a["students"] else 0,
             "tracking_rate": round(len(a["tracked"]) / a["students"] * 100, 1) if a["students"] else 0,
         })
     result.sort(key=lambda x: x["avg_points"], reverse=True)
@@ -2656,12 +2716,13 @@ async def teachers_report(term_id: Optional[str] = None, current_user: dict = De
 
 # ============== A5 - التحليلات المالية ==============
 @api_router.get("/reports/financial")
-async def financial_report(current_user: dict = Depends(get_current_user)):
-    """A5 — المحصّل مقابل المتبقّي إجمالًا ولكل مجموعة، مع نسبة التحصيل."""
+async def financial_report(year: Optional[int] = None, current_user: dict = Depends(get_current_user)):
+    """A5 — المحصّل مقابل المتبقّي إجمالًا ولكل مجموعة، مع نسبة التحصيل. بلا year: كل السنوات."""
     ensure_role(current_user, "admin", "غير مصرح لك")
-    fees = await db.fees.find({}, {"_id": 0}).to_list(50000)
+    fees = await db.fees.find({"year": year} if year else {}, {"_id": 0}).to_list(200000)
     students = await db.users.find({"role": "student"}, {"_id": 0, "id": 1, "group_id": 1}).to_list(5000)
     student_group = {s["id"]: s.get("group_id") for s in students}
+    fees = [f for f in fees if f["student_id"] in student_group]  # كصفحة الرسوم: بلا رسوم من حُذف حسابه
     groups = await db.groups.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(3000)
     group_name = {g["id"]: g["name"] for g in groups}
 
@@ -2741,7 +2802,7 @@ async def juz_classification_report(group_id: Optional[str] = None, current_user
 
 # ============== جدول إحصائيات الطلاب (فلاتر + ترتيب + تصدير) ==============
 STUDENT_STATS_NUMERIC = {"total_memorization", "new_memorization", "review", "attendance", "tracking",
-                         "attendance_rate", "recitation_rate",
+                         "attendance_rate", "recitation_rate", "recitations", "points",
                          "tracking_prayers", "tracking_sitting", "age", "average",
                          "tracking_fajr", "tracking_dhuhr", "tracking_asr", "tracking_maghrib", "tracking_isha",
                          "tracking_quran_minutes",
@@ -2871,6 +2932,9 @@ async def _build_student_stats(current_user, group_id=None, student_id=None,
         {"_id": 0, "student_id": 1, "week_start": 1, "data": 1, "points_earned": 1, "created_at": 1},
     ).to_list(200000)
 
+    points_by = {p["student_id"]: p.get("total_points", 0) or 0 async for p in db.student_points.find(
+        {"student_id": {"$in": sids}}, {"_id": 0, "student_id": 1, "total_points": 1})}
+
     rec_by, att_by = {}, {}
     for r in recs:
         rec_by.setdefault(r["student_id"], []).append(r)
@@ -2928,7 +2992,10 @@ async def _build_student_stats(current_user, group_id=None, student_id=None,
             "total_memorization": prev + total_new_all,
             "new_memorization": new_pages,
             "review": review_pages,
+            "recitations": sum(1 for r in scoped if not r.get("did_not_recite")),
             "attendance": present,  # عدد أيام حضور الطالب خلال الفصل
+            "absent": sum(1 for a in satts if a.get("status") == "absent"),
+            "excused": sum(1 for a in satts if a.get("status") == "excused"),
             # النسبتان كما في صفحة الطالب. فارغة إن لم يُسجَّل له شيء بعد
             "attendance_rate": round(present / len(satts) * 100, 1) if satts else None,
             "recitation_rate": round(recited_days / (recited_days + missed_days) * 100, 1) if recited_days + missed_days else None,
@@ -2952,6 +3019,7 @@ async def _build_student_stats(current_user, group_id=None, student_id=None,
             "age": age,
             "grade": s.get("school_grade") or "",
             "average": parse_average(s.get("school_average")),  # المعدّل الموحّد (رقم)
+            "points": points_by.get(s["id"], 0),
         })
 
     # فلتر امتحانات المفصل (الاختبار الإداري): tested | none | عدد الأجزاء المختبَرة (5، 10، ...)
@@ -3030,17 +3098,17 @@ async def export_student_stats_excel(group_id: Optional[str] = None, student_id:
     cell_f = wb.add_format({'border': 1, 'align': 'center'})
     sh = wb.add_worksheet('إحصائيات الطلاب')
     sh.right_to_left()
-    sh.merge_range('A1:Z1', f'جدول إحصائيات الطلاب — ورق المتابعة حسب: {period_label}', title_f)
+    sh.merge_range('A1:AB1', f'جدول إحصائيات الطلاب — ورق المتابعة حسب: {period_label}', title_f)
     headers = ['#', 'الطالب', 'المجموعة', 'الحفظ الكلي (ص)', 'الحفظ الجديد (ص)', 'المراجعة (ص)',
                'أيام الحضور', 'أوراق المتابعة', 'الصلوات', 'الجلوس مع القرآن (أيام)', 'آخر ورقة',
                'المسابقة السنوية', 'الحافظ الصغير',
                'العمر', 'الصف', 'المعدل %', 'المختبَرة إداريًا (جزء)', 'علامة المسابقة السنوية',
                'الفجر', 'الظهر', 'العصر', 'المغرب', 'العشاء', 'ساعات الجلوس مع القرآن',
-               'نسبة الحضور %', 'نسبة التسميع %']
+               'نسبة الحضور %', 'نسبة التسميع %', 'عدد التسميعات', 'النقاط']
     for c, h in enumerate(headers):
         sh.write(2, c, h, head_f)
     sh.set_column('A:A', 5); sh.set_column('B:B', 22); sh.set_column('C:C', 16)
-    sh.set_column('D:J', 14); sh.set_column('K:K', 14); sh.set_column('L:M', 18); sh.set_column('N:P', 12); sh.set_column('Q:R', 18); sh.set_column('S:Z', 12)
+    sh.set_column('D:J', 14); sh.set_column('K:K', 14); sh.set_column('L:M', 18); sh.set_column('N:P', 12); sh.set_column('Q:R', 18); sh.set_column('S:AB', 12)
     for i, r in enumerate(rows, 1):
         row = i + 2
         last = r.get("last_sheet") or {}
@@ -3065,7 +3133,7 @@ async def export_student_stats_excel(group_id: Optional[str] = None, student_id:
         for c, k in enumerate(PRAYER_KEYS, 18):
             sh.write(row, c, r.get(f"tracking_{k}", 0), cell_f)
         sh.write(row, 23, round((r.get("tracking_quran_minutes") or 0) / 60, 1), cell_f)
-        for c, k in enumerate(("attendance_rate", "recitation_rate"), 24):
+        for c, k in enumerate(("attendance_rate", "recitation_rate", "recitations", "points"), 24):
             sh.write(row, c, r[k] if r[k] is not None else "", cell_f)
     wb.close()
     return _xlsx_response(output, f"student_stats_{datetime.now().strftime('%Y%m%d')}.xlsx")
@@ -3093,11 +3161,11 @@ async def export_teachers_excel(term_id: Optional[str] = None, current_user: dic
     cell_f = wb.add_format({'border': 1, 'align': 'center'})
     sh = wb.add_worksheet('مقارنة المشرفين')
     sh.right_to_left()
-    sh.merge_range('A1:G1', 'مقارنة أداء المشرفين', title_f)
-    headers = ['#', 'المشرف', 'عدد الطلاب', 'نسبة الحضور %', 'التسميعات', 'الصفحات', 'متوسط النقاط']
+    sh.merge_range('A1:H1', 'مقارنة أداء المشرفين', title_f)
+    headers = ['#', 'المشرف', 'عدد الطلاب', 'نسبة الحضور %', 'التسميعات', 'الصفحات', 'متوسط النقاط', 'سلّموا ورق المتابعة %']
     for c, h in enumerate(headers):
         sh.write(2, c, h, head_f)
-    sh.set_column('A:A', 5); sh.set_column('B:B', 24); sh.set_column('C:G', 14)
+    sh.set_column('A:A', 5); sh.set_column('B:B', 24); sh.set_column('C:G', 14); sh.set_column('H:H', 22)
     for i, t in enumerate(data["teachers"], 1):
         r = i + 2
         sh.write(r, 0, i, cell_f)
@@ -3107,15 +3175,16 @@ async def export_teachers_excel(term_id: Optional[str] = None, current_user: dic
         sh.write(r, 4, t["recitations"], cell_f)
         sh.write(r, 5, t["pages"], cell_f)
         sh.write(r, 6, t["avg_points"], cell_f)
+        sh.write(r, 7, t["tracking_rate"], cell_f)
     wb.close()
     return _xlsx_response(output, f"teachers_report_{datetime.now().strftime('%Y%m%d')}.xlsx")
 
 
 @api_router.get("/export/groups-financial")
-async def export_groups_financial_excel(current_user: dict = Depends(get_current_user)):
+async def export_groups_financial_excel(year: Optional[int] = None, current_user: dict = Depends(get_current_user)):
     """A6 — تصدير التحليل المالي لكل مجموعة إلى Excel."""
     ensure_role(current_user, "admin", "غير مصرح لك")
-    data = await financial_report(current_user=current_user)
+    data = await financial_report(year=year, current_user=current_user)
     output = io.BytesIO()
     wb = xlsxwriter.Workbook(output, {'in_memory': True})
     title_f = wb.add_format({'bold': True, 'font_size': 15, 'align': 'center', 'bg_color': '#0d9488', 'font_color': 'white'})
@@ -3124,7 +3193,7 @@ async def export_groups_financial_excel(current_user: dict = Depends(get_current
     money_f = wb.add_format({'border': 1, 'align': 'center', 'num_format': '#,##0.00'})
     sh = wb.add_worksheet('التحليل المالي')
     sh.right_to_left()
-    sh.merge_range('A1:F1', 'التحليل المالي لكل مجموعة', title_f)
+    sh.merge_range('A1:F1', 'التحليل المالي لكل مجموعة' + (f' — سنة {year}' if year else ''), title_f)
     t = data["totals"]
     sh.merge_range('A2:F2', f"الإجمالي: {t['total']:.2f}  |  المحصّل: {t['paid']:.2f}  |  المتبقّي: {t['due'] + t['pending']:.2f}  |  نسبة التحصيل: {t['collection_rate']}%", cell_f)
     headers = ['#', 'المجموعة', 'الإجمالي', 'المحصّل', 'المتبقّي', 'نسبة التحصيل %']
@@ -4202,9 +4271,9 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
     juz_completed = None
     jn, pto = recitation_data.juz_number, recitation_data.page_to
     if new_pages > 0 and jn and isinstance(pto, int) and 1 <= jn <= 30 and pto >= juz_page_range(jn)[1]:
-        already = await db.recitations.count_documents({
-            "student_id": recitation_data.student_id, "juz_number": jn,
-            "did_not_recite": {"$ne": True}, "page_to": {"$gte": juz_page_range(jn)[1]}})
+        done_q = {"student_id": recitation_data.student_id, "juz_number": jn,
+                  "did_not_recite": {"$ne": True}, "page_to": {"$gte": juz_page_range(jn)[1]}}
+        already = await db.recitations.count_documents(done_q) or await db.hifz_history.count_documents(done_q)
         if not already:
             juz_completed = jn
 
@@ -4636,13 +4705,10 @@ async def bulk_attendance(data: BulkAttendanceRequest, current_user: dict = Depe
 async def last_recitation_hint(student_id: str, current_user: dict = Depends(get_current_user)):
     """T3 — يرجع آخر تسميع للطالب لاقتراح صفحة البداية تلقائيًا."""
     ensure_role(current_user, ["sheikh", "admin"], "غير مصرح لك")
-    last = await db.recitations.find(
-        {"student_id": student_id, "did_not_recite": {"$ne": True}},
-        {"_id": 0, "page_to": 1, "juz_number": 1, "record_date": 1, "new_pages": 1},
-    ).sort("record_date", -1).limit(1).to_list(1)
-    if not last:
+    recs = await hifz_records({"student_id": student_id})
+    if not recs:
         return {"has_previous": False, "suggested_from_page": None, "last_juz": None}
-    l = last[0]
+    l = recs[-1]
     pt = l.get("page_to")
     return {
         "has_previous": True,
@@ -4700,23 +4766,74 @@ def default_mufassal_order(n: int) -> List[int]:
     return list(range(30, 30 - n, -1))
 
 
-async def _hifz_state(student: dict) -> dict:
-    """حالة حفظ الطالب كاملة: المحفوظ، الجزء الحالي، الاقتراح التالي حسب الخطة، وحالة الخطة."""
-    sid = student["id"]
-    recs = await db.recitations.find(
-        {"student_id": sid, "did_not_recite": {"$ne": True}}, {"_id": 0}
-    ).sort([("record_date", 1), ("created_at", 1)]).to_list(100000)
-    plan = await db.memorization_plans.find_one({"student_id": sid}, {"_id": 0})
+# ما يلزم من التسميع لمعرفة أين وصل الطالب. يبقى في hifz_history بعد إغلاق الفصل، ولا يمسّه حذف الفصل.
+HIFZ_FIELDS = ("id", "student_id", "record_date", "created_at", "recitation_type", "juz_number", "page_from", "page_to",
+               "new_pages", "pages_count", "review_juz", "partial_review_juz", "partial_review_pages")
 
-    new_recs = [r for r in recs if r.get("juz_number") and isinstance(r.get("page_from"), int)
-                and isinstance(r.get("page_to"), int) and _new_pages_of(r) > 0]
+
+async def hifz_records(query: dict) -> list:
+    """تسميعات الفصول المغلقة (لها closed_term_id) ثم تسميعات الفصل الحالي، بترتيب التاريخ."""
+    rows = await db.hifz_history.find(query, {"_id": 0}).to_list(None)
+    rows += await db.recitations.find({**query, "did_not_recite": {"$ne": True}}, {"_id": 0}).to_list(None)
+    rows.sort(key=lambda r: (r.get("record_date") or "", str(r.get("created_at") or "")))
+    return rows
+
+
+def _new_lessons(recs: list):
+    """تسميعات الحفظ الجديد المحددة الصفحات، والصفحات التي غطّتها في كل جزء، والأجزاء التي أتمّتها."""
+    lessons = [r for r in recs if r.get("juz_number") and isinstance(r.get("page_from"), int)
+               and isinstance(r.get("page_to"), int) and _new_pages_of(r) > 0]
     covered: Dict[int, set] = {}
     completed = set()
-    for r in new_recs:
+    for r in lessons:
         j = r["juz_number"]
         covered.setdefault(j, set()).update(range(r["page_from"], r["page_to"] + 1))
         if r["page_to"] >= juz_page_range(j)[1]:
             completed.add(j)
+    return lessons, covered, completed
+
+
+async def carry_memorization(term_id: str) -> int:
+    """عند إغلاق الفصل: النقاط تُصفّر، والحفظ لا. صفحات الفصل تنضم إلى الحفظ السابق للطالب، وما أتمّه من أجزاء
+    يصير ضمن أجزائه، وتبقى نسخة مختصرة من تسميعاته ليكمل من حيث توقف. لا ينقص مجموعه أبدًا.
+    ما سبق نقله لا يُحسب ثانية، فتكرار الإغلاق بعد تعثّره آمن."""
+    carried = 0
+    students = await db.users.find({"role": "student"}, {
+        "_id": 0, "id": 1, "previous_memorization_juz": 1, "previous_memorization_pages": 1,
+        "strong_juz": 1, "weak_juz": 1}).to_list(None)
+    for s in students:
+        past = await db.hifz_history.find({"student_id": s["id"]}, {"_id": 0}).to_list(None)
+        seen = {r["id"] for r in past}
+        term = [{k: r.get(k) for k in HIFZ_FIELDS} for r in await db.recitations.find(
+            {"student_id": s["id"], "did_not_recite": {"$ne": True}}, {"_id": 0}).to_list(None)
+                if not r.get("id") or r["id"] not in seen]
+        if not term:
+            continue
+        pages = (s.get("previous_memorization_pages") or 0) + sum(_new_pages_of(r) for r in term)
+        juz = set(s.get("previous_memorization_juz") or [])
+        finished = _new_lessons(term)[2] - student_memorized_prev_juz(s)
+        covered = _new_lessons(past + term)[1]
+        # الأجزاء التي سمّعها كاملة أولًا. وجزء لا تكفي صفحات الطالب لعدّه كاملًا يبقى صفحات، ومتمًّا في خطته
+        for j in sorted(finished, key=lambda j: (-len(covered[j]), -j)):
+            start, end = juz_page_range(j)
+            size = min(pages_for_juz_list([j]), end - start + 1)  # جزء عمّ يُسمَّع 23 صفحة، ويُحسب 24 حين يكتمل
+            if pages >= size:
+                juz.add(j)
+                pages -= size
+        await db.hifz_history.insert_many([{**r, "closed_term_id": term_id} for r in term])
+        await db.users.update_one({"id": s["id"]}, {"$set": {
+            "previous_memorization_juz": sorted(juz), "previous_memorization_pages": pages}})
+        carried += 1
+    return carried
+
+
+async def _hifz_state(student: dict) -> dict:
+    """حالة حفظ الطالب كاملة: المحفوظ، الجزء الحالي، الاقتراح التالي حسب الخطة، وحالة الخطة."""
+    sid = student["id"]
+    recs = await hifz_records({"student_id": sid})
+    plan = await db.memorization_plans.find_one({"student_id": sid}, {"_id": 0})
+
+    new_recs, covered, completed = _new_lessons(recs)
     prev_juz = set(student_memorized_prev_juz(student))
     memorized = prev_juz | completed
 
@@ -4829,7 +4946,7 @@ async def _hifz_state(student: dict) -> dict:
 
     # إجمالي المحفوظ (نفس منطق /progress)
     prev_total = pages_for_juz_list(list(student_memorized_prev_juz(student))) + (student.get("previous_memorization_pages") or 0)
-    new_total = sum(_new_pages_of(r) for r in recs)
+    new_total = sum(_new_pages_of(r) for r in recs if not r.get("closed_term_id"))  # المغلقة صارت في السابق
     total_pages = prev_total + new_total
 
     return {
@@ -4974,10 +5091,7 @@ async def memorization_plans_status(student_ids: str = "", current_user: dict = 
     if not plans:
         return {}
     recs_by: Dict[str, list] = {}
-    for r in await db.recitations.find(
-            {"student_id": {"$in": list(plans)}, "did_not_recite": {"$ne": True}},
-            {"_id": 0, "student_id": 1, "record_date": 1, "new_pages": 1, "recitation_type": 1, "pages_count": 1}
-    ).to_list(None):
+    for r in await hifz_records({"student_id": {"$in": list(plans)}}):
         recs_by.setdefault(r["student_id"], []).append(r)
     out = {}
     for sid, pl in plans.items():
@@ -5732,7 +5846,7 @@ async def get_users(role: Optional[str] = None, current_user: dict = Depends(get
             {"role": "student", "group_id": None}
         ]
     
-    users = await db.users.find(query, {"_id": 0, "password_hash": 0}).to_list(1000)
+    users = await db.users.find(query, {"_id": 0, "password_hash": 0}).to_list(None)  # بلا حد: حساب ناقص هنا لا يُعثر عليه
     return users
 
 # ============== STUDENT PROFILE & MANAGEMENT ==============
@@ -5975,6 +6089,7 @@ async def delete_student(student_id: str, current_user: dict = Depends(get_curre
     await db.student_points.delete_many({"student_id": student_id})
     await db.points_transactions.delete_many({"student_id": student_id})
     await db.points_adjustments.delete_many({"student_id": student_id})
+    await db.hifz_history.delete_many({"student_id": student_id})
     await db.notifications.delete_many({"user_id": student_id})
 
     await log_admin_action(current_user, "user_delete", "student", student_id, student.get("name"),
@@ -6101,6 +6216,31 @@ TRANSFER_NOTES = {
 }
 
 
+# رصيد يبدأ من الصفر: عند إغلاق الفصل، وعند نقل الطالب ببيانات جديدة
+ZERO_POINTS = {
+    "total_points": 0, "current_term_points": 0, "attendance_points": 0,
+    "recitation_points": 0, "tracking_points": 0, "bonus_points": 0,
+    "interaction_points": 0, "admin_bonus_points": 0,
+    "manual_points": 0, "frozen_points": 0, "available_points": 0, "level": 1,
+}
+
+
+async def move_to_term_archive(source: str, target: str, term_id: str, term_name: str, now_iso: str) -> int:
+    """ينقل كل سجلات المجموعة إلى أرشيف الفصل على دفعات. لا يحذف إلا ما نُسخ فعلًا،
+    فلا يضيع سجل أُضيف أثناء الإغلاق."""
+    moved = 0
+    while True:
+        batch = await db[source].find({}).to_list(5000)
+        if not batch:
+            return moved
+        ids = [r.pop("_id") for r in batch]
+        for r in batch:
+            r.update({"term_id": term_id, "term_name": term_name, "archived_at": now_iso})
+        await db[target].insert_many(batch)
+        await db[source].delete_many({"_id": {"$in": ids}})
+        moved += len(batch)
+
+
 async def archive_and_reset_student(student_id: str, reason: str = "نقل لمجموعة جديدة") -> dict:
     """أرشفة بيانات الطالب (تسميع/حضور/متابعة) ثم تصفيرها ليبدأ من الصفر.
     البيانات تنتقل لمجموعات الأرشيف ولا تُحذف — قابلة للاسترجاع."""
@@ -6148,6 +6288,7 @@ async def archive_and_reset_student(student_id: str, reason: str = "نقل لم�
         for a in adjustments:
             a["archived_at"] = now_iso
             a["archive_reason"] = reason
+            a.setdefault("term_id", active_term_id)
         await db.points_adjustments_archives.insert_many(adjustments)
         await db.points_adjustments.delete_many({"student_id": student_id})
         counts["points_adjustments"] = len(adjustments)
@@ -6155,15 +6296,13 @@ async def archive_and_reset_student(student_id: str, reason: str = "نقل لم�
     # 5) تصفير النقاط
     await db.student_points.update_one(
         {"student_id": student_id},
-        {"$set": {
-            "total_points": 0, "current_term_points": 0, "attendance_points": 0,
-            "recitation_points": 0, "tracking_points": 0, "bonus_points": 0,
-            "interaction_points": 0, "admin_bonus_points": 0,
-            "manual_points": 0, "frozen_points": 0, "available_points": 0,
-        }},
+        {"$set": ZERO_POINTS},
         upsert=True,
     )
     await db.points_transactions.delete_many({"student_id": student_id})
+    await db.hifz_history.delete_many({"student_id": student_id})  # تبدأ خطته من أولها
+    await db.admin_bonus_grants.update_many({"student_id": student_id, "archived_at": None},
+                                            {"$set": {"archived_at": now_iso, "term_id": active_term_id}})
 
     return counts
 
@@ -6860,7 +6999,7 @@ async def admin_create_sheikh(data: AdminCreateSheikh, current_user: dict = Depe
 
     # إسناد المجموعة للمشرف الجديد إن اختيرت
     if group:
-        await db.groups.update_one({"id": group["id"]}, {"$set": {"sheikh_id": user.id}})
+        await db.groups.update_one({"id": group["id"]}, {"$set": {"sheikh_id": user.id, "sheikh_ids": [user.id]}})
 
     await log_admin_action(current_user, "create", "sheikh", user.id, user.name,
                            f"إضافة مشرف جديد{' وإسناد مجموعة ' + group['name'] if group else ''}")
@@ -7424,7 +7563,7 @@ async def points_ledger(student_id: str, source: Optional[str] = None,
 
     # 4) نقاط التميز
     bonuses = await db.admin_bonus_grants.find(
-        {"student_id": student_id}, {"_id": 0, "points": 1, "reason": 1, "created_at": 1}
+        {"student_id": student_id, "archived_at": None}, {"_id": 0, "points": 1, "reason": 1, "created_at": 1}
     ).to_list(10000)
     for b in bonuses:
         entries.append({
@@ -7625,7 +7764,7 @@ async def get_student_points(student_id: str, current_user: dict = Depends(get_c
 async def get_my_transactions(current_user: dict = Depends(get_current_user)):
     """Get point transactions history"""
     transactions = await db.points_transactions.find(
-        {"student_id": current_user["user_id"]},
+        {"student_id": current_user["user_id"], "archived_at": None},
         {"_id": 0}
     ).sort("created_at", -1).to_list(50)
     return transactions
@@ -8206,41 +8345,34 @@ async def get_admin_rankings(
     ensure_role(current_user, "admin", "فقط المدير يمكنه الوصول")
     
     if filter_type == "groups":
-        # Get all groups with their stats
-        groups = await db.groups.find({}, {"_id": 0}).to_list(100)
-        
+        groups = await db.groups.find({}, {"_id": 0}).to_list(None)
+        names = {u["id"]: u.get("name") async for u in db.users.find({"role": "sheikh"}, {"_id": 0, "id": 1, "name": 1})}
+        points = {p["student_id"]: p.get("total_points", 0) or 0 async for p in db.student_points.find(
+            {}, {"_id": 0, "student_id": 1, "total_points": 1})}
+        attendance = {a["_id"]: a async for a in db.attendance.aggregate([{"$group": {
+            "_id": "$student_id", "total": {"$sum": 1},
+            "present": {"$sum": {"$cond": [{"$eq": ["$status", "present"]}, 1, 0]}},
+        }}])}
+        members = {}
+        async for u in db.users.find({"role": "student"}, {"_id": 0, "id": 1, "group_id": 1}):
+            members.setdefault(u.get("group_id"), []).append(u["id"])
+
         group_rankings = []
         for group in groups:
-            # Get students in group
-            students = await db.users.find(
-                {"group_id": group["id"], "role": "student"},
-                {"_id": 0, "id": 1}
-            ).to_list(500)
-            student_ids = [s["id"] for s in students]
-            
-            # Get total points for group
-            points_data = await db.student_points.find(
-                {"student_id": {"$in": student_ids}},
-                {"_id": 0, "total_points": 1}
-            ).to_list(500)
-            total_points = sum(p.get("total_points", 0) for p in points_data)
-            avg_points = round(total_points / len(students), 1) if students else 0
-            
-            # Get attendance rate
-            total_attendance = await db.attendance.count_documents({"student_id": {"$in": student_ids}})
-            present_attendance = await db.attendance.count_documents({"student_id": {"$in": student_ids}, "status": "present"})
-            attendance_rate = round((present_attendance / total_attendance * 100), 1) if total_attendance > 0 else 0
-            
-            # Get sheikh names (all sheikhs of the group)
-            
+            ids = members.get(group["id"], [])
+            total_points = sum(points.get(i, 0) for i in ids)
+            recorded = [attendance[i] for i in ids if i in attendance]
+            total_attendance = sum(a["total"] for a in recorded)
+            present = sum(a["present"] for a in recorded)
             group_rankings.append({
                 "group_id": group["id"],
                 "group_name": group["name"],
-                "sheikh_name": await group_sheikh_names_str(group),
-                "student_count": len(students),
+                "sheikh_name": "، ".join(names[i] for i in group_sheikh_ids(group) if names.get(i)) or "غير معين",
+                "student_count": len(ids),
                 "total_points": total_points,
-                "avg_points": avg_points,
-                "attendance_rate": attendance_rate
+                "avg_points": round(total_points / len(ids), 1) if ids else 0,
+                "attendance_rate": round(present / total_attendance * 100, 1) if total_attendance else 0,
+                "attendance_records": total_attendance,  # صفر: لم يُسجَّل حضور بعد
             })
         
         # Sort by total points
@@ -9014,6 +9146,7 @@ async def fees_overview(year: Optional[int] = None, group_id: Optional[str] = No
         rows.append({
             "student_id": s["id"],
             "student_name": s.get("name") or "",
+            "group_id": s.get("group_id"),
             "group_name": group_names.get(s.get("group_id"), "بدون مجموعة"),
             "months": months,
             "total": round(st_total, 2),
@@ -10410,7 +10543,11 @@ async def close_term_and_start_new(data: TermCreateRequest, current_user: dict =
             student_id = student["id"]
             
             # جلب بيانات النقاط
-            points_data = await db.student_points.find_one({"student_id": student_id}, {"_id": 0})
+            points_data = await db.student_points.find_one({"student_id": student_id}, {"_id": 0}) or {}
+            total_points = points_data.get("total_points") or 0
+            attendance_points = points_data.get("attendance_points") or 0
+            tracking_points = points_data.get("tracking_points") or 0
+            recitation_points = points_data.get("recitation_points") or 0
             
             # حساب إحصائيات الحضور للفصل
             attendance_stats = await db.attendance.aggregate([
@@ -10442,15 +10579,16 @@ async def close_term_and_start_new(data: TermCreateRequest, current_user: dict =
                 term_name=term_name,
                 student_id=student_id,
                 student_name=student.get("name", ""),
-                current_term_points=points_data.get("total_points", 0) if points_data else 0,
+                current_term_points=total_points,
                 follow_up_count=follow_up_count,
                 recitation_count=recitation_count,
                 attendance_total=att_total,
                 attendance_present=att_present,
                 attendance_absent=att_absent,
-                tracking_points=points_data.get("tracking_points", 0) if points_data else 0,
-                recitation_points=points_data.get("recitation_points", 0) if points_data else 0,
-                bonus_points=points_data.get("bonus_points", 0) if points_data else 0
+                tracking_points=tracking_points,
+                recitation_points=recitation_points,
+                # كل ما ليس حضورًا ولا تسميعًا ولا متابعة: تميز وتفاعل واختبارات وإضافات، ناقص الخصومات
+                bonus_points=total_points - attendance_points - recitation_points - tracking_points
             )
             
             archive_dict = archive.model_dump()
@@ -10461,49 +10599,30 @@ async def close_term_and_start_new(data: TermCreateRequest, current_user: dict =
         if archives:
             await db.term_archives.insert_many(archives)
         
-        # ─────────────────────────────────────────────
-        # 5. أرشفة سجلات الحضور كاملةً ثم حذفها
-        # ─────────────────────────────────────────────
-        all_attendance = await db.attendance.find({}, {"_id": 0}).to_list(100000)
-        if all_attendance:
-            for rec in all_attendance:
-                rec["term_id"] = term_id
-                rec["term_name"] = term_name
-            await db.attendance_archives.insert_many(all_attendance)
-        await db.attendance.delete_many({})
+        # 5. الحفظ ينتقل مع الطالب إلى الفصل الجديد (قبل نقل التسميعات)
+        await carry_memorization(term_id)
 
-        # ─────────────────────────────────────────────
-        # 6. أرشفة سجلات التسميع كاملةً ثم حذفها
-        # ─────────────────────────────────────────────
-        all_recitations = await db.recitations.find({}, {"_id": 0}).to_list(100000)
-        if all_recitations:
-            for rec in all_recitations:
-                rec["term_id"] = term_id
-                rec["term_name"] = term_name
-            await db.recitations_archives.insert_many(all_recitations)
-        await db.recitations.delete_many({})
+        # 6. نقل كل ما تُحسب منه النقاط إلى الأرشيف. ما يبقى منه هنا يعود إلى رصيد الطالب
+        #    عند أول إعادة احتساب في الفصل الجديد (recompute_student_points)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        moved = {}
+        for coll in ("attendance", "recitations", "tracking_sheets", "points_adjustments"):
+            moved[coll] = await move_to_term_archive(coll, f"{coll}_archives", term_id, term_name, now_iso)
+        # منح التميز وحركات النقاط تبقى في مكانها (شرط المدة بين منحتين يقرؤها)، ولا تظهر في سجل الفصل الجديد
+        for coll in ("admin_bonus_grants", "points_transactions"):
+            await db[coll].update_many({"archived_at": None}, {"$set": {"archived_at": now_iso, "term_id": term_id}})
+
         # 7. تصفير نقاط الطلاب
-        await db.student_points.update_many(
-            {},
-            {"$set": {
-                "total_points": 0,
-                "current_term_points": 0,
-                "attendance_points": 0,
-                "recitation_points": 0,
-                "tracking_points": 0,
-                "bonus_points": 0,
-                "interaction_points": 0,
-                "admin_bonus_points": 0
-            }}
-        )
-        # 6. إغلاق الفصل الحالي
+        await db.student_points.update_many({}, {"$set": ZERO_POINTS})
+
+        # 8. إغلاق الفصل الحالي
         now = datetime.now(timezone.utc)
         await db.terms.update_many(
             {"is_active": True},
             {"$set": {"is_active": False, "end_date": now.isoformat()}}
         )
         
-        # 7. إنشاء الفصل الجديد
+        # 9. إنشاء الفصل الجديد
         new_term = Term(
             name=data.name.strip(),
             start_date=now.isoformat(),
@@ -10515,7 +10634,7 @@ async def close_term_and_start_new(data: TermCreateRequest, current_user: dict =
         new_term_dict["created_at"] = new_term_dict["created_at"].isoformat()
         await db.terms.insert_one(new_term_dict)
         
-        # 8. (أُزيل) إشعار الطلاب ببداية فصل جديد — عملية إدارية لا تخصّ الطالب.
+        # 10. (أُزيل) إشعار الطلاب ببداية فصل جديد — عملية إدارية لا تخصّ الطالب.
         #    يُسجَّل في سجل العمليات للمدير فقط.
 
         await log_admin_action(current_user, "term_reset", "term", term_id, term_name,
@@ -10525,8 +10644,10 @@ async def close_term_and_start_new(data: TermCreateRequest, current_user: dict =
             "message": f"تم إغلاق الفصل السابق وبدء الفصل الجديد: {data.name}",
             "new_term_id": new_term.id,
             "archived_students_count": len(archives),
-            "archived_attendance_count": len(all_attendance),
-            "archived_recitations_count": len(all_recitations),
+            "archived_attendance_count": moved["attendance"],
+            "archived_recitations_count": moved["recitations"],
+            "archived_tracking_sheets_count": moved["tracking_sheets"],
+            "archived_points_adjustments_count": moved["points_adjustments"],
             "previous_term_name": term_name
         }
 
@@ -10535,143 +10656,10 @@ async def close_term_and_start_new(data: TermCreateRequest, current_user: dict =
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"فشل في إغلاق الفصل: {str(e)}")
 
-# API إعادة تعيين الفصل (POST /admin/terms/reset) - نفس وظيفة close-and-start-new
+# مسار قديم لا تستعمله الواجهة. كان يصفّر الأرصدة دون نقل السجلات فتعود النقاط كلها؛ صار إغلاق الفصل نفسه.
 @api_router.post("/admin/terms/reset")
 async def admin_reset_term(data: TermCreateRequest, current_user: dict = Depends(get_current_user)):
-    """
-    إعادة تعيين الفصل - للمدير فقط
-    يقوم بـ:
-    1. أرشفة بيانات الفصل الحالي
-    2. تصفير جميع النقاط والعدادات
-    3. إنشاء فصل جديد
-    البيانات القديمة تبقى محفوظة ويمكن الاستعلام عنها
-    """
-    ensure_role(current_user, "admin", "فقط المدير يمكنه إعادة تعيين الفصل")
-    
-    if not data.name or not data.name.strip():
-        raise HTTPException(status_code=400, detail="يرجى إدخال اسم الفصل الجديد")
-    
-    try:
-        # 1. الحصول على الفصل الحالي
-        current_term = await db.terms.find_one({"is_active": True}, {"_id": 0})
-        term_id = current_term["id"] if current_term else "no_term"
-        term_name = current_term["name"] if current_term else "بدون فصل"
-
-        # N5: تأكيد بكتابة اسم الفصل الحالي بالضبط قبل التصفير (حماية من الخطأ)
-        if current_term and current_term.get("name") and (data.confirm_name or "").strip() != current_term["name"].strip():
-            raise HTTPException(status_code=400,
-                                detail=f"للتأكيد، اكتب اسم الفصل الحالي بالضبط: «{current_term['name']}»")
-
-        # 2. جلب جميع الطلاب
-        students = await db.users.find({"role": "student"}, {"_id": 0, "id": 1, "name": 1}).to_list(10000)
-
-        # 3. أرشفة بيانات كل طالب للفصل الحالي فقط (حسب term_id)
-        archives = []
-        for student in students:
-            student_id = student["id"]
-            
-            # جلب نقاط الطالب
-            points_data = await db.student_points.find_one({"student_id": student_id}, {"_id": 0})
-            
-            # جلب الحضور للفصل الحالي فقط
-            att_query = {"student_id": student_id}
-            if current_term:
-                att_query["term_id"] = term_id
-            
-            att_present = await db.attendance.count_documents({**att_query, "status": "present"})
-            att_absent = await db.attendance.count_documents({**att_query, "status": "absent"})
-            att_total = att_present + att_absent
-            
-            # جلب التسميعات للفصل الحالي فقط
-            rec_query = {"student_id": student_id, "did_not_recite": {"$ne": True}}
-            if current_term:
-                rec_query["term_id"] = term_id
-            recitation_count = await db.recitations.count_documents(rec_query)
-            
-            # حساب عدد ورق المتابعة للفصل الحالي فقط
-            track_query = {"student_id": student_id}
-            if current_term:
-                track_query["term_id"] = term_id
-            follow_up_count = await db.tracking_sheets.count_documents(track_query)
-            
-            # إنشاء سجل الأرشيف
-            archive = TermArchive(
-                term_id=term_id,
-                term_name=term_name,
-                student_id=student_id,
-                student_name=student.get("name", ""),
-                current_term_points=points_data.get("total_points", 0) if points_data else 0,
-                follow_up_count=follow_up_count,
-                recitation_count=recitation_count,
-                attendance_total=att_total,
-                attendance_present=att_present,
-                attendance_absent=att_absent,
-                tracking_points=points_data.get("tracking_points", 0) if points_data else 0,
-                recitation_points=points_data.get("recitation_points", 0) if points_data else 0,
-                bonus_points=points_data.get("bonus_points", 0) if points_data else 0
-            )
-            
-            archive_dict = archive.model_dump()
-            archive_dict["archived_at"] = archive_dict["archived_at"].isoformat()
-            archives.append(archive_dict)
-        
-        # 4. حفظ الأرشيف دفعة واحدة
-        if archives:
-            await db.term_archives.insert_many(archives)
-        
-        # 5. تصفير جميع نقاط الطلاب (Bulk Update)
-        await db.student_points.update_many(
-            {},
-            {
-                "$set": {
-                    "total_points": 0,
-                    "current_term_points": 0,
-                    "attendance_points": 0,
-                    "recitation_points": 0,
-                    "tracking_points": 0,
-                    "bonus_points": 0,
-                    "interaction_points": 0,
-                    "admin_bonus_points": 0
-                }
-            }
-        )
-        
-        # 6. إغلاق الفصل الحالي
-        now = datetime.now(timezone.utc)
-        await db.terms.update_many(
-            {"is_active": True},
-            {"$set": {"is_active": False, "end_date": now.isoformat()}}
-        )
-        
-        # 7. إنشاء الفصل الجديد
-        new_term = Term(
-            name=data.name.strip(),
-            start_date=now.isoformat(),
-            is_active=True,
-            created_by=current_user["user_id"]
-        )
-        
-        new_term_dict = new_term.model_dump()
-        new_term_dict["created_at"] = new_term_dict["created_at"].isoformat()
-        await db.terms.insert_one(new_term_dict)
-        
-        # 8. (أُزيل) إشعار الطلاب ببداية فصل جديد — عملية إدارية لا تخصّ الطالب.
-        #    يُسجَّل في سجل العمليات للمدير فقط.
-
-        await log_admin_action(current_user, "term_reset", "term", term_id, term_name,
-                               f"إعادة تعيين الفصل وبدء «{data.name}» — أُرشِف {len(archives)} طالب")
-
-        return {
-            "message": f"تمت إعادة تعيين الفصل بنجاح. الفصل الجديد: {data.name}",
-            "new_term_id": new_term.id,
-            "archived_students_count": len(archives),
-            "previous_term_name": term_name
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"فشل في إعادة تعيين الفصل: {str(e)}")
+    return await close_term_and_start_new(data, current_user)
 
 @api_router.get("/terms/archive")
 async def get_term_archives(term_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
@@ -12462,6 +12450,7 @@ class TaskIn(BaseModel):
     assignee_ids: List[str] = []
     meeting_id: Optional[str] = None
     category_id: Optional[str] = None
+    files: List[str] = []  # معرّفات ملفات رُفعت عبر /tasks/files
 
 
 class TaskCategoryIn(BaseModel):
@@ -12475,9 +12464,12 @@ class TaskUpdate(BaseModel):
     priority: Optional[str] = None
     due_date: Optional[str] = None
     assignee_id: Optional[str] = None
+    # كل من تُسند إليهم المهمة (بدل assignee_id): من ليس له نسخة منها تُنشأ له نسخة
+    assignee_ids: Optional[List[str]] = None
     meeting_id: Optional[str] = None
     category_id: Optional[str] = None
     status: Optional[str] = None
+    files: Optional[List[str]] = None
 
 
 class TaskStatusIn(BaseModel):
@@ -12485,14 +12477,16 @@ class TaskStatusIn(BaseModel):
     note: Optional[str] = None
 
 
-async def _clean_meeting(data: MeetingIn) -> dict:
+async def _clean_meeting(data: MeetingIn, saved_attendees: Optional[List[str]] = None) -> dict:
+    """saved_attendees: الحضور المحفوظ سابقًا؛ من حُذف حسابه منهم يُزال بصمت حتى يبقى الاجتماع قابلًا للتعديل."""
     if not data.title.strip():
         raise HTTPException(status_code=400, detail="عنوان الاجتماع مطلوب")
     ids = list(dict.fromkeys(data.attendee_ids))
     if ids:
-        found = await db.users.count_documents({"id": {"$in": ids}, "role": {"$in": ["sheikh", "admin"]}})
-        if found != len(ids):
+        found = await db.users.distinct("id", {"id": {"$in": ids}, "role": {"$in": ["sheikh", "admin"]}})
+        if any(i not in found and i not in (saved_attendees or []) for i in ids):
             raise HTTPException(status_code=400, detail="أحد الحضور غير موجود")
+        ids = [i for i in ids if i in found]
     return {
         "title": data.title.strip(),
         "date": _valid_date(data.date, "تاريخ الاجتماع"),
@@ -12563,7 +12557,7 @@ async def _enrich_tasks(tasks: list) -> list:
     for t in tasks:
         t["assignee_name"] = names.get(t.get("assignee_id"))
         b = batches.get(t.get("batch_id"))
-        t["batch"] = {"count": b["count"], "done": b["done"],
+        t["batch"] = {"count": b["count"], "done": b["done"], "assignee_ids": b["assignee_ids"],
                       "names": [names.get(i) or "الإدارة" for i in b["assignee_ids"]]} if b else None
         m = meetings.get(t.get("meeting_id"))
         t["meeting_title"] = m["title"] if m else None
@@ -12609,18 +12603,23 @@ async def list_meetings(current_user: dict = Depends(get_current_user)):
     return meetings
 
 
-async def _adopt_legacy_outcomes(meeting_id: str):
-    """المخرجات القديمة كانت مهامًا مباشرة: ننشئ لكل منها بندًا في المحضر مرتبطًا بها (مرة واحدة)."""
-    linked = {i["task_id"] for i in await db.meeting_items.find(
-        {"meeting_id": meeting_id, "task_id": {"$ne": None}}, {"_id": 0, "task_id": 1}).to_list(None)}
-    legacy = [t for t in await db.admin_tasks.find({"meeting_id": meeting_id}, {"_id": 0}).to_list(1000)
-              if t["id"] not in linked]
-    if legacy:
-        await db.meeting_items.insert_many([{
+async def _adopt_linked_tasks(meeting_id: str):
+    """المهمة المرتبطة بالاجتماع من صفحة المهام تظهر بندًا في محضره، مرة واحدة. نسخ المهمة المشتركة بند واحد،
+    وما حُذف بنده من المحضر لا يعود. _id ثابت حتى لا يتكرر البند إن فُتح الاجتماع من جهازين معًا."""
+    linked = await db.meeting_items.distinct("task_id", {"meeting_id": meeting_id, "task_id": {"$ne": None}})
+    tasks = await db.admin_tasks.find({"meeting_id": meeting_id}, {"_id": 0}).sort("created_at", 1).to_list(1000)
+    batches = {t["batch_id"] for t in tasks if t["id"] in linked and t.get("batch_id")}
+    for t in tasks:
+        batch = t.get("batch_id")
+        if t["id"] in linked or batch in batches or t.get("removed_from_meeting") == meeting_id:
+            continue
+        if batch:
+            batches.add(batch)
+        await db.meeting_items.update_one({"_id": f"{meeting_id}:{batch or t['id']}"}, {"$setOnInsert": {
             "id": str(uuid.uuid4()), "meeting_id": meeting_id, "text": t["title"], "details": t.get("details", ""),
             "assignee_id": t.get("assignee_id"), "due_date": t.get("due_date"), "priority": t.get("priority", "normal"),
             "category_id": t.get("category_id"), "task_id": t["id"], "created_at": t.get("created_at"),
-        } for t in legacy])
+        }}, upsert=True)
 
 
 async def _meeting_items(meeting_id: str) -> list:
@@ -12635,7 +12634,7 @@ async def _meeting_items(meeting_id: str) -> list:
         task = tasks.get(item.get("task_id"))
         if item.get("task_id") and not task:
             item["task_id"] = None  # حُذفت المهمة من القائمة، فيعود البند غير مرحّل
-        item["task"] = {"id": task["id"], "status": task["status"], "is_overdue": task["is_overdue"]} if task else None
+        item["task"] = {k: task.get(k) for k in ("id", "status", "is_overdue", "assignee_name", "due_date", "batch")} if task else None
     return items
 
 
@@ -12646,7 +12645,7 @@ async def get_meeting(meeting_id: str, current_user: dict = Depends(get_current_
     meeting = await db.meetings.find_one({"id": meeting_id}, {"_id": 0})
     if not meeting:
         raise HTTPException(status_code=404, detail="الاجتماع غير موجود")
-    await _adopt_legacy_outcomes(meeting_id)
+    await _adopt_linked_tasks(meeting_id)
     tasks = await db.admin_tasks.find({"meeting_id": meeting_id}, {"_id": 0}).to_list(1000)
     # الاجتماعات الأقدم: حسب التاريخ إن وُجد، وإلا حسب وقت الإنشاء
     if meeting.get("date"):
@@ -12678,11 +12677,12 @@ async def create_meeting(data: MeetingIn, current_user: dict = Depends(get_curre
 @api_router.put("/meetings/{meeting_id}")
 async def update_meeting(meeting_id: str, data: MeetingIn, current_user: dict = Depends(get_current_user)):
     ensure_role(current_user, "admin", "فقط المدير يمكنه تعديل الاجتماع")
-    fields = await _clean_meeting(data)
-    fields["updated_at"] = datetime.now(timezone.utc).isoformat()
-    result = await db.meetings.update_one({"id": meeting_id}, {"$set": fields})
-    if result.matched_count == 0:
+    saved = await db.meetings.find_one({"id": meeting_id}, {"_id": 0, "attendee_ids": 1})
+    if not saved:
         raise HTTPException(status_code=404, detail="الاجتماع غير موجود")
+    fields = await _clean_meeting(data, saved.get("attendee_ids"))
+    fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.meetings.update_one({"id": meeting_id}, {"$set": fields})
     return await db.meetings.find_one({"id": meeting_id}, {"_id": 0})
 
 
@@ -12696,7 +12696,10 @@ async def delete_meeting(meeting_id: str, delete_tasks: bool = False,
         raise HTTPException(status_code=404, detail="الاجتماع غير موجود")
     removed = 0
     if delete_tasks:
+        files = [f for t in await db.admin_tasks.find({"meeting_id": meeting_id}, {"_id": 0, "files": 1}).to_list(None)
+                 for f in t.get("files") or []]
         removed = (await db.admin_tasks.delete_many({"meeting_id": meeting_id})).deleted_count
+        await _drop_unused_files(files)
     else:
         await db.admin_tasks.update_many({"meeting_id": meeting_id}, {"$set": {"meeting_id": None}})
     await db.meeting_items.delete_many({"meeting_id": meeting_id})
@@ -12745,28 +12748,43 @@ async def update_meeting_item(item_id: str, data: MeetingItemIn, current_user: d
 async def delete_meeting_item(item_id: str, current_user: dict = Depends(get_current_user)):
     """حذف البند من المحضر فقط؛ المهمة المرحّلة (إن وُجدت) تبقى في قائمة المهام."""
     ensure_role(current_user, "admin", "فقط المدير يمكنه تعديل المحضر")
-    result = await db.meeting_items.delete_one({"id": item_id})
-    if result.deleted_count == 0:
+    item = await db.meeting_items.find_one({"id": item_id}, {"_id": 0, "meeting_id": 1, "task_id": 1})
+    if not item:
         raise HTTPException(status_code=404, detail="البند غير موجود")
+    task = await db.admin_tasks.find_one({"id": item["task_id"]}, {"_id": 0, "batch_id": 1}) if item.get("task_id") else None
+    if task is not None:  # وإلا عاد البند عند فتح الاجتماع، لأن المهمة ما زالت مرتبطة به
+        copies = {"batch_id": task["batch_id"]} if task.get("batch_id") else {"id": item["task_id"]}
+        await db.admin_tasks.update_many(copies, {"$set": {"removed_from_meeting": item["meeting_id"]}})
+    await db.meeting_items.delete_one({"id": item_id})
     return {"message": "تم حذف البند"}
 
 
-async def _transfer_item(item: dict, current_user: dict) -> dict:
-    """ترحيل بند من المحضر إلى قائمة المهام (مرة واحدة لكل بند)."""
-    if item.get("task_id") and await db.admin_tasks.find_one({"id": item["task_id"]}, {"_id": 1}):
-        raise HTTPException(status_code=400, detail="هذا البند مرحّل إلى المهام مسبقًا")
-    assignee = await _check_assignee(item.get("assignee_id"))
+async def _transfer_item(item_id: str, current_user: dict) -> Optional[dict]:
+    """ترحيل بند من المحضر إلى قائمة المهام مرة واحدة. يرجع None إن كان مرحّلًا (ولو بنقرتين متلاحقتين)."""
+    item = await db.meeting_items.find_one({"id": item_id}, {"_id": 0})
+    if not item or (item.get("task_id") and await db.admin_tasks.find_one({"id": item["task_id"]}, {"_id": 1})):
+        return None
+    # من حُذف حسابه يظهر مكانه «الإدارة» في المحضر، فتُسند إليها ولا يتوقف ترحيل بقية البنود
+    assignee = await db.users.find_one({"id": item.get("assignee_id"), "role": {"$in": ["sheikh", "admin"]}},
+                                       {"_id": 0, "id": 1, "name": 1, "role": 1}) if item.get("assignee_id") else None
     now = datetime.now(timezone.utc).isoformat()
     task = {
         "id": str(uuid.uuid4()), "title": item["text"], "details": item.get("details", ""),
         "priority": item.get("priority", "normal"), "due_date": item.get("due_date"),
-        "assignee_id": item.get("assignee_id"), "meeting_id": item["meeting_id"],
+        "assignee_id": assignee["id"] if assignee else None, "meeting_id": None,
         "category_id": item.get("category_id"), "status": "todo", "note": None, "done_at": None,
         "created_by": current_user["user_id"], "created_at": now, "updated_at": now,
     }
+    # المهمة، ثم ربط البند بها (ينجح لنقرة واحدة)، ثم ربطها بالاجتماع: بهذا الترتيب لا تظهر بندًا ثانيًا إن فُتح المحضر بينها
     await db.admin_tasks.insert_one(task)
+    linked = await db.meeting_items.update_one({"id": item_id, "task_id": item.get("task_id")},
+                                               {"$set": {"task_id": task["id"], "transferred_at": now}})
+    if not linked.modified_count:
+        await db.admin_tasks.delete_one({"id": task["id"]})
+        return None
+    await db.admin_tasks.update_one({"id": task["id"]}, {"$set": {"meeting_id": item["meeting_id"]}})
     task.pop("_id", None)
-    await db.meeting_items.update_one({"id": item["id"]}, {"$set": {"task_id": task["id"], "transferred_at": now}})
+    task["meeting_id"] = item["meeting_id"]
     await _notify_task_assigned(task, assignee)
     return task
 
@@ -12774,10 +12792,12 @@ async def _transfer_item(item: dict, current_user: dict) -> dict:
 @api_router.post("/meeting-items/{item_id}/transfer")
 async def transfer_meeting_item(item_id: str, current_user: dict = Depends(get_current_user)):
     ensure_role(current_user, "admin", "فقط المدير يمكنه ترحيل المهام")
-    item = await db.meeting_items.find_one({"id": item_id}, {"_id": 0})
-    if not item:
+    if not await db.meeting_items.find_one({"id": item_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="البند غير موجود")
-    return await _transfer_item(item, current_user)
+    task = await _transfer_item(item_id, current_user)
+    if not task:
+        raise HTTPException(status_code=400, detail="هذا البند مرحّل إلى المهام مسبقًا")
+    return task
 
 
 @api_router.post("/meetings/{meeting_id}/transfer-all")
@@ -12787,8 +12807,7 @@ async def transfer_all_meeting_items(meeting_id: str, current_user: dict = Depen
     await _check_meeting(meeting_id)
     count = 0
     for item in await _meeting_items(meeting_id):
-        if not item.get("task_id"):
-            await _transfer_item(item, current_user)
+        if not item.get("task_id") and await _transfer_item(item["id"], current_user):
             count += 1
     return {"message": f"تم ترحيل {count} بند إلى المهام", "transferred": count}
 
@@ -12880,6 +12899,7 @@ async def delete_task_category(category_id: str, current_user: dict = Depends(ge
     if not cat:
         raise HTTPException(status_code=404, detail="التصنيف غير موجود")
     await db.admin_tasks.update_many({"category_id": category_id}, {"$set": {"category_id": None}})
+    await db.meeting_items.update_many({"category_id": category_id}, {"$set": {"category_id": None}})
     await db.task_categories.delete_one({"id": category_id})
     await log_admin_action(current_user, "delete_task_category", "task_category", category_id, cat["name"])
     return {"message": "تم حذف التصنيف"}
@@ -12901,8 +12921,79 @@ async def tasks_summary(current_user: dict = Depends(get_current_user)):
     if current_user["role"] == "admin":
         summary["next_meeting"] = await db.meetings.find_one(
             {"date": {"$gte": today}, "status": "scheduled"},
-            {"_id": 0, "id": 1, "title": 1, "date": 1, "time": 1}, sort=[("date", 1)])
+            {"_id": 0, "id": 1, "title": 1, "date": 1, "time": 1}, sort=[("date", 1), ("time", 1)])
     return summary
+
+
+# مرفقات المهام: محتوى الملف في task_files، وفي المهمة وصفه فقط (id, name, type, size) حتى تبقى القوائم خفيفة.
+# نسخ المهمة المشتركة تشير إلى الملف نفسه، فيُحذف محتواه حين لا تبقى مهمة تشير إليه.
+TASK_FILE_MAX_BYTES = 10 * 1024 * 1024
+TASK_MAX_FILES = 10
+_OFFICE = "application/vnd.openxmlformats-officedocument."
+# النوع يحدده الامتداد لا المتصفح. لا HTML ولا SVG: تُفتح داخل الموقع وقد تحمل برامج
+TASK_FILE_TYPES = {
+    "pdf": "application/pdf", "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp",
+    "gif": "image/gif", "doc": "application/msword", "docx": _OFFICE + "wordprocessingml.document",
+    "xls": "application/vnd.ms-excel", "xlsx": _OFFICE + "spreadsheetml.sheet",
+    "ppt": "application/vnd.ms-powerpoint", "pptx": _OFFICE + "presentationml.presentation",
+    "txt": "text/plain", "mp3": "audio/mpeg", "m4a": "audio/mp4", "zip": "application/zip",
+}
+
+
+async def _task_files(ids: List[str]) -> list:
+    ids = list(dict.fromkeys(ids))
+    if len(ids) > TASK_MAX_FILES:
+        raise HTTPException(status_code=400, detail=f"الحد {TASK_MAX_FILES} ملفات للمهمة")
+    found = {f["id"]: f for f in await db.task_files.find(
+        {"id": {"$in": ids}}, {"_id": 0, "id": 1, "name": 1, "type": 1, "size": 1}).to_list(None)}
+    if len(found) < len(ids):
+        raise HTTPException(status_code=400, detail="أحد الملفات لم يعد موجودًا. أزله وأرفقه من جديد")
+    return [found[i] for i in ids]
+
+
+async def _drop_unused_files(files: Optional[list]):
+    ids = [f["id"] for f in files or []]
+    used = await db.admin_tasks.distinct("files.id", {"files.id": {"$in": ids}}) if ids else []
+    unused = [i for i in ids if i not in used]
+    if unused:
+        await db.task_files.delete_many({"id": {"$in": unused}})
+
+
+@api_router.post("/tasks/files")
+async def upload_task_file(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+    ensure_role(current_user, "admin", "فقط المدير يمكنه إرفاق ملف بالمهمة")
+    name = " ".join(re.sub(r"[\x00-\x1f/\\]", " ", file.filename or "").split())
+    stem, _, ext = name.rpartition(".")
+    file_type = TASK_FILE_TYPES.get(ext.lower())
+    if not stem or not file_type:
+        raise HTTPException(status_code=400, detail=f"نوع «{name[:60]}» غير مدعوم. المسموح: صور وPDF وWord وExcel وPowerPoint ونص وصوت وZIP")
+    content = await file.read(TASK_FILE_MAX_BYTES + 1)
+    if len(content) > TASK_FILE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail=f"«{name[:60]}» أكبر من 10 ميغابايت")
+    if not content:
+        raise HTTPException(status_code=400, detail=f"«{name[:60]}» ملف فارغ")
+    now = datetime.now(timezone.utc)
+    # ملفات رُفعت ولم تُحفظ مهمتها منذ يوم
+    old = await db.task_files.find({"created_at": {"$lt": (now - timedelta(days=1)).isoformat()}}, {"_id": 0, "id": 1}).to_list(None)
+    await _drop_unused_files(old)
+    meta = {"id": str(uuid.uuid4()), "name": f"{stem[:100]}.{ext}", "type": file_type, "size": len(content)}
+    await db.task_files.insert_one({**meta, "data": content, "created_by": current_user["user_id"], "created_at": now.isoformat()})
+    return meta
+
+
+@api_router.get("/tasks/files/{file_id}")
+async def get_task_file(file_id: str, current_user: dict = Depends(get_current_user)):
+    """محتوى المرفق: للمدير، وللمشرف إن كان في مهمة مسندة إليه."""
+    ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    if current_user["role"] == "sheikh" and not await db.admin_tasks.find_one(
+            {"files.id": file_id, "assignee_id": current_user["user_id"]}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="الملف غير موجود")
+    doc = await db.task_files.find_one({"id": file_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="الملف غير موجود")
+    return Response(bytes(doc["data"]), media_type=doc["type"], headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(doc['name'])}",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 @api_router.post("/tasks")
@@ -12914,6 +13005,7 @@ async def create_task(data: TaskIn, current_user: dict = Depends(get_current_use
     assignees = [await _check_assignee(i) for i in ids]
     await _check_meeting(data.meeting_id)
     await _check_category(data.category_id)
+    files = await _task_files(data.files)
     now = datetime.now(timezone.utc).isoformat()
     batch_id = str(uuid.uuid4()) if len(ids) > 1 else None
     created = []
@@ -12928,6 +13020,7 @@ async def create_task(data: TaskIn, current_user: dict = Depends(get_current_use
             "batch_id": batch_id,
             "meeting_id": data.meeting_id or None,
             "category_id": data.category_id or None,
+            "files": files,
             "status": "todo",
             "note": None,
             "done_at": None,
@@ -12964,7 +13057,21 @@ async def update_task(task_id: str, data: TaskUpdate, current_user: dict = Depen
     if "due_date" in sent:
         fields["due_date"] = _valid_date(data.due_date, "تاريخ الاستحقاق")
     assignee = None
-    if "assignee_id" in sent:
+    extra = []  # مشرفون تُنشأ لهم نسخ جديدة
+    if data.assignee_ids is not None:
+        # من عندهم نسخ أخرى من المهمة المشتركة يبقون عليها (تُزال بحذفها)
+        others = await db.admin_tasks.distinct("assignee_id", {"batch_id": task["batch_id"], "id": {"$ne": task_id}}) if task.get("batch_id") else []
+        wanted = [i for i in dict.fromkeys(data.assignee_ids) if i and i not in others]
+        people = [await _check_assignee(i) for i in wanted]
+        if others and task.get("assignee_id") and not people:
+            raise HTTPException(status_code=400, detail="اختر مشرفًا لهذه النسخة، أو احذفها من القائمة")
+        mine = next((p for p in people if p["id"] == task.get("assignee_id")), people[0] if people else None)
+        extra = [p for p in people if p is not mine]
+        assignee = mine
+        fields["assignee_id"] = mine["id"] if mine else None
+        if extra and not task.get("batch_id"):
+            fields["batch_id"] = str(uuid.uuid4())
+    elif "assignee_id" in sent:
         assignee = await _check_assignee(data.assignee_id)
         fields["assignee_id"] = data.assignee_id or None
     if "meeting_id" in sent:
@@ -12973,14 +13080,23 @@ async def update_task(task_id: str, data: TaskUpdate, current_user: dict = Depen
     if "category_id" in sent:
         await _check_category(data.category_id)
         fields["category_id"] = data.category_id or None
+    if data.files is not None:
+        fields["files"] = await _task_files(data.files)
     if data.status in TASK_STATUSES and data.status != task["status"]:
         fields["status"] = data.status
         fields["done_at"] = now if data.status == "done" else None
     await db.admin_tasks.update_one({"id": task_id}, {"$set": fields})
+    if "files" in fields:
+        await _drop_unused_files(task.get("files"))
     updated = await db.admin_tasks.find_one({"id": task_id}, {"_id": 0})
     if assignee and assignee["id"] != task.get("assignee_id"):
         await _notify_task_assigned(updated, assignee)
-    return (await _enrich_tasks([updated]))[0]
+    for person in extra:
+        copy = {**updated, "id": str(uuid.uuid4()), "assignee_id": person["id"], "status": "todo", "note": None,
+                "done_at": None, "created_by": current_user["user_id"], "created_at": now}
+        await db.admin_tasks.insert_one(copy)
+        await _notify_task_assigned(copy, person)
+    return {**(await _enrich_tasks([updated]))[0], "added_count": len(extra)}
 
 
 @api_router.patch("/tasks/{task_id}/status")
@@ -13016,10 +13132,14 @@ async def set_task_status(task_id: str, data: TaskStatusIn, current_user: dict =
 @api_router.delete("/tasks/{task_id}")
 async def delete_task(task_id: str, current_user: dict = Depends(get_current_user)):
     ensure_role(current_user, "admin", "فقط المدير يمكنه حذف المهمة")
-    task = await db.admin_tasks.find_one({"id": task_id}, {"_id": 0, "title": 1})
+    task = await db.admin_tasks.find_one({"id": task_id}, {"_id": 0, "title": 1, "files": 1, "batch_id": 1})
     if not task:
         raise HTTPException(status_code=404, detail="المهمة غير موجودة")
     await db.admin_tasks.delete_one({"id": task_id})
+    copy = await db.admin_tasks.find_one({"batch_id": task["batch_id"]}, {"_id": 0, "id": 1}) if task.get("batch_id") else None
+    if copy:  # بند المحضر يتبع نسخة باقية من المهمة المشتركة
+        await db.meeting_items.update_many({"task_id": task_id}, {"$set": {"task_id": copy["id"]}})
+    await _drop_unused_files(task.get("files"))
     await log_admin_action(current_user, "delete_task", "task", task_id, task["title"])
     return {"message": "تم حذف المهمة"}
 
@@ -13042,14 +13162,15 @@ async def full_database_backup(current_user: dict = Depends(get_current_user)):
 
 # ============== مستندات Word (رفع + عرض + تعديل داخل الموقع) ==============
 # يُرفع ملف .docx فيُحوَّل إلى HTML (mammoth) ويُعرض ويُعدَّل في المتصفح بلا تنزيل.
-# كل HTML يُنظَّف (nh3) قبل الحفظ، والتصدير إلى Word اختياري (htmldocx).
+# كل HTML يُنظَّف (nh3) قبل الحفظ، والتصدير إلى Word اختياري (word_export.py).
+import html as html_lib
 import re
 import mammoth
 import nh3
-from docx import Document as DocxDocument
-from htmldocx import HtmlToDocx
+from word_export import html_to_word
 
 DOC_MAX_BYTES = 8 * 1024 * 1024
+DOC_MAX_HTML = 12 * 1024 * 1024  # أكبر مستند تقبله القاعدة 16 ميغابايت
 DOC_TAGS = {"p", "br", "h1", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "strike", "del",
             "mark", "span", "ul", "ol", "li", "table", "thead", "tbody", "tr", "td", "th",
             "blockquote", "a", "img", "hr", "sub", "sup", "div", "font"}
@@ -13073,9 +13194,16 @@ def _clean_doc_html(html: str) -> str:
     return re.sub(r"<img(?![^>]*\bsrc=)[^>]*>", "", cleaned)
 
 
+def _doc_text(html: str) -> str:
+    """نص المستند وحده بلا وسوم ولا صور، للبحث."""
+    spaced = re.sub(r"(</(?:p|div|h\d|li|td|th|tr|blockquote)>|<br[^>]*>)", r" \1", html or "")
+    return " ".join(html_lib.unescape(nh3.clean(spaced, tags=set())).split())
+
+
 class DocumentUpdate(BaseModel):
     title: Optional[str] = None
     html: Optional[str] = None
+    base: Optional[str] = None  # updated_at للنسخة التي عُدّلت: إن حُفظ بعدها غيرها يُرفض الحفظ (409)
 
 
 @api_router.get("/documents")
@@ -13085,9 +13213,12 @@ async def list_documents(q: Optional[str] = None, current_user: dict = Depends(g
     query = {}
     if q and q.strip():
         import re as _re
-        rx = {"$regex": _re.escape(q.strip()[:100]), "$options": "i"}
-        query = {"$or": [{"title": rx}, {"filename": rx}, {"html": rx}]}
-    return await db.documents.find(query, {"_id": 0, "html": 0}).sort("updated_at", -1).to_list(1000)
+        # ما حُفظ قبل إضافة text
+        async for old in db.documents.find({"text": {"$exists": False}}, {"_id": 0, "id": 1, "html": 1}):
+            await db.documents.update_one({"id": old["id"], "text": {"$exists": False}}, {"$set": {"text": _doc_text(old["html"])}})
+        rx = {"$regex": _re.escape(" ".join(q.split())[:100]), "$options": "i"}
+        query = {"$or": [{"title": rx}, {"filename": rx}, {"text": rx}]}
+    return await db.documents.find(query, {"_id": 0, "html": 0, "text": 0}).sort("updated_at", -1).to_list(1000)
 
 
 @api_router.post("/documents")
@@ -13100,16 +13231,20 @@ async def upload_document(file: UploadFile = File(...), current_user: dict = Dep
     if len(content) > DOC_MAX_BYTES:
         raise HTTPException(status_code=400, detail="حجم الملف أكبر من 8 ميغابايت")
     try:
-        result = mammoth.convert_to_html(io.BytesIO(content))
+        # التسطير لا يُنقل من Word إلا بطلبه
+        result = await asyncio.to_thread(mammoth.convert_to_html, io.BytesIO(content), style_map="u => u")
     except Exception:
         raise HTTPException(status_code=400, detail="تعذّرت قراءة الملف — تأكد أنه ملف Word سليم")
     html = _clean_doc_html(result.value) or "<p></p>"
+    if len(html.encode("utf-8")) > DOC_MAX_HTML:
+        raise HTTPException(status_code=400, detail="صور الملف كبيرة جدًا. صغّرها في Word ثم ارفعه")
     now = datetime.now(timezone.utc).isoformat()
     doc = {
         "id": str(uuid.uuid4()),
         "title": name[:-5].strip() or "مستند",
         "filename": name,
         "html": html,
+        "text": _doc_text(html),
         "size": len(content),
         "created_by": current_user["user_id"],
         "created_at": now,
@@ -13117,6 +13252,7 @@ async def upload_document(file: UploadFile = File(...), current_user: dict = Dep
     }
     await db.documents.insert_one(doc)
     doc.pop("_id", None)
+    doc.pop("text")
     await log_admin_action(current_user, "upload_document", "document", doc["id"], doc["title"])
     return doc
 
@@ -13126,17 +13262,18 @@ async def create_blank_document(data: DocumentUpdate, current_user: dict = Depen
     ensure_role(current_user, "admin", "فقط المدير يمكنه إنشاء المستندات")
     now = datetime.now(timezone.utc).isoformat()
     doc = {"id": str(uuid.uuid4()), "title": (data.title or "").strip()[:120] or "مستند جديد",
-           "filename": None, "html": "<p></p>", "size": 0, "created_by": current_user["user_id"],
+           "filename": None, "html": "<p></p>", "text": "", "size": 0, "created_by": current_user["user_id"],
            "created_at": now, "updated_at": now}
     await db.documents.insert_one(doc)
     doc.pop("_id", None)
+    doc.pop("text")
     return doc
 
 
 @api_router.get("/documents/{doc_id}")
 async def get_document(doc_id: str, current_user: dict = Depends(get_current_user)):
     ensure_role(current_user, "admin", "غير مصرح لك")
-    doc = await db.documents.find_one({"id": doc_id}, {"_id": 0})
+    doc = await db.documents.find_one({"id": doc_id}, {"_id": 0, "text": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="المستند غير موجود")
     return doc
@@ -13145,20 +13282,24 @@ async def get_document(doc_id: str, current_user: dict = Depends(get_current_use
 @api_router.put("/documents/{doc_id}")
 async def update_document(doc_id: str, data: DocumentUpdate, current_user: dict = Depends(get_current_user)):
     ensure_role(current_user, "admin", "فقط المدير يمكنه تعديل المستندات")
-    fields: Dict[str, Any] = {"updated_at": datetime.now(timezone.utc).isoformat(),
-                              "updated_by": current_user["user_id"]}
+    fields: Dict[str, Any] = {"updated_by": current_user["user_id"]}
     if data.title is not None:
         if not data.title.strip():
             raise HTTPException(status_code=400, detail="عنوان المستند مطلوب")
         fields["title"] = data.title.strip()[:120]
     if data.html is not None:
-        if len(data.html.encode("utf-8")) > 12 * 1024 * 1024:
+        if len(data.html.encode("utf-8")) > DOC_MAX_HTML:
             raise HTTPException(status_code=400, detail="المستند كبير جدًا")
-        fields["html"] = _clean_doc_html(data.html)
-    result = await db.documents.update_one({"id": doc_id}, {"$set": fields})
+        html = _clean_doc_html(data.html)
+        # updated_at لتغيّر النص، وتغيير العنوان وحده لا يمسّه
+        fields.update(html=html, text=_doc_text(html), updated_at=datetime.now(timezone.utc).isoformat())
+    same = {"updated_at": data.base} if data.base and data.html is not None else {}
+    result = await db.documents.update_one({"id": doc_id, **same}, {"$set": fields})
     if result.matched_count == 0:
+        if same and await db.documents.find_one({"id": doc_id}, {"_id": 0, "id": 1}):
+            raise HTTPException(status_code=409, detail="عُدّل المستند من جهاز آخر بعد فتحه هنا")
         raise HTTPException(status_code=404, detail="المستند غير موجود")
-    return await db.documents.find_one({"id": doc_id}, {"_id": 0, "html": 0})
+    return await db.documents.find_one({"id": doc_id}, {"_id": 0, "html": 0, "text": 0})
 
 
 @api_router.get("/documents/{doc_id}/export")
@@ -13168,20 +13309,10 @@ async def export_document(doc_id: str, current_user: dict = Depends(get_current_
     doc = await db.documents.find_one({"id": doc_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="المستند غير موجود")
-    out = DocxDocument()
-    try:
-        HtmlToDocx().add_html_to_document(doc["html"], out)
-    except Exception:
-        # إن فشل تحويل جزء (مثل صورة)، نصدّر النص فقط حتى لا يضيع المحتوى
-        import re as _re
-        out = DocxDocument()
-        HtmlToDocx().add_html_to_document(_re.sub(r"<img[^>]*>", "", doc["html"]), out)
-    buf = io.BytesIO()
-    out.save(buf)
-    buf.seek(0)
+    data = await asyncio.to_thread(html_to_word, doc["html"], doc["title"])
     from urllib.parse import quote
     fname = quote(f"{doc['title']}.docx")
-    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    return StreamingResponse(io.BytesIO(data), media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                              headers={"Content-Disposition": f"attachment; filename*=UTF-8''{fname}"})
 
 
@@ -13424,7 +13555,7 @@ async def parent_contacts_summary(group_id: Optional[str] = None, current_user: 
     elif group_id:
         uq["group_id"] = group_id
     students = await db.users.find(uq, {"_id": 0, "id": 1, "name": 1, "group_id": 1,
-                                        "father_phone": 1, "mother_phone": 1, "parent_phone": 1}).to_list(5000)
+                                        "father_phone": 1, "mother_phone": 1, "parent_phone": 1, "student_phone": 1}).to_list(5000)
     sids = [s["id"] for s in students]
     contacts = await db.parent_contacts.find({"student_id": {"$in": sids}}, {"_id": 0}).sort(
         [("contact_date", 1), ("created_at", 1)]).to_list(50000)
@@ -13437,6 +13568,8 @@ async def parent_contacts_summary(group_id: Optional[str] = None, current_user: 
         "student_id": s["id"], "student_name": s.get("name") or "",
         "group_id": s.get("group_id"), "group_name": gnames.get(s.get("group_id"), "بدون مجموعة"),
         "parent_phone": s.get("father_phone") or s.get("mother_phone") or s.get("parent_phone") or "",
+        "father_phone": s.get("father_phone") or "", "mother_phone": s.get("mother_phone") or "",
+        "student_phone": s.get("student_phone") or "",
         "last_contact": last.get(s["id"]),
         "contacts_count": count.get(s["id"], 0),
     } for s in students]
@@ -13476,7 +13609,8 @@ async def delete_term_permanently(term_id: str, confirm_name: str = "", current_
 
     removed = {}
     for coll in ("term_archives", "attendance_archives", "recitations_archives",
-                 "tracking_sheets_archives", "points_adjustments_archives"):
+                 "tracking_sheets_archives", "points_adjustments_archives",
+                 "admin_bonus_grants", "points_transactions"):
         res = await db[coll].delete_many({"term_id": term_id})
         removed[coll] = res.deleted_count
     await db.terms.delete_one({"id": term_id})

@@ -9,10 +9,12 @@ import { Label } from '../components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog';
 import { toast } from 'sonner';
 import {
-  ClipboardCheck, Plus, Trash2, Pencil, CalendarDays, ListTodo, AlertTriangle, CheckCircle2, Circle, Clock, Tags, Check, X, FileText,
+  ClipboardCheck, Plus, Trash2, Pencil, CalendarDays, ListTodo, AlertTriangle, CheckCircle2, Circle, Clock, Tags, Check, X, FileText, ChevronDown,
 } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
+import AssigneeChips, { assigneesOf, assigneesText, otherCopies } from '../components/Assignees';
 import { RichText, RichTextarea } from '../components/RichText';
+import TaskFiles, { TaskFilesField } from '../components/TaskFiles';
 import TasksPhone from '../components/mobile/TasksPhone';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { CATEGORY_COLORS } from '../lib/taskCategories';
@@ -20,8 +22,7 @@ import { TASK_STATUS, TASK_PRIORITY } from '../lib/tasks';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const EMPTY_TASK = { title: '', details: '', priority: 'normal', due_date: '', assignee_id: '', assignee_ids: [], meeting_id: '', category_id: '' };
-const MULTI = '__multi'; // خيار «عدة مشرفين»
+const EMPTY_TASK = { title: '', details: '', priority: 'normal', due_date: '', assignee_ids: [], meeting_id: '', category_id: '', files: [] };
 
 // قائمة المهام (المدير). محاضر الاجتماعات في صفحة مستقلة، ومنها تُرحَّل البنود إلى هنا.
 const TasksDesktop = () => {
@@ -39,6 +40,8 @@ const TasksDesktop = () => {
   const [newTask, setNewTask] = useState(EMPTY_TASK);
 
   const [editTask, setEditTask] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const [whoOpen, setWhoOpen] = useState(''); // قائمة المشرفين المفتوحة: new أو edit
   const navigate = useNavigate();
 
   const [categories, setCategories] = useState([]);
@@ -48,6 +51,7 @@ const TasksDesktop = () => {
 
   const input = isDark ? 'bg-slate-800 border-white/10 text-white' : '';
   const selectCls = `p-2 rounded-lg border text-sm ${isDark ? 'bg-slate-800 border-white/10 text-white' : 'bg-white border-slate-300'}`;
+  const whoCls = `w-full h-[38px] flex items-center justify-between gap-2 ${selectCls}`;
   const muted = isDark ? 'text-slate-400' : 'text-slate-500';
   const strong = isDark ? 'text-white' : 'text-slate-900';
   const cardCls = isDark ? 'glass-card border-white/10' : 'bg-white border-slate-200';
@@ -132,17 +136,16 @@ const TasksDesktop = () => {
     details: t.details || '',
     priority: t.priority,
     due_date: t.due_date || null,
-    assignee_id: t.assignee_id && t.assignee_id !== MULTI ? t.assignee_id : null,
+    assignee_ids: t.assignee_ids,
     meeting_id: t.meeting_id || null,
     category_id: t.category_id || null,
+    files: t.files.map((f) => f.id),
   });
 
   const addTask = async (t, reset) => {
     if (!t.title.trim()) { toast.error('أدخل عنوان المهمة'); return; }
-    const multi = t.assignee_id === MULTI;
-    if (multi && (t.assignee_ids || []).length === 0) { toast.error('اختر المشرفين'); return; }
     try {
-      const res = await axios.post(`${API}/tasks`, { ...taskPayload(t), assignee_ids: multi ? t.assignee_ids : [] });
+      const res = await axios.post(`${API}/tasks`, taskPayload(t));
       toast.success(res.data?.created_count > 1 ? `تمت إضافة المهمة لـ ${res.data.created_count} مشرفين` : 'تمت إضافة المهمة');
       reset();
       refreshAll();
@@ -175,13 +178,6 @@ const TasksDesktop = () => {
     } catch (e) { toast.error('فشل في الحذف'); }
   };
 
-  const assigneeOptions = (
-    <>
-      <option value="">أنا (الإدارة)</option>
-      {sheikhs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-    </>
-  );
-
   const categoryOptions = (emptyLabel) => (
     <>
       <option value="">{emptyLabel}</option>
@@ -213,6 +209,7 @@ const TasksDesktop = () => {
             {t.is_overdue && <Badge cls="bg-red-500/20 text-red-400">متأخرة</Badge>}
           </div>
           {t.details && <RichText text={t.details} className={isDark ? 'text-slate-300' : 'text-slate-700'} />}
+          <TaskFiles files={t.files} />
           <div className={`text-xs flex flex-wrap gap-x-4 gap-y-1 ${muted}`}>
             <span>المسؤول: {t.assignee_name || 'الإدارة'}</span>
             {t.batch && (
@@ -231,7 +228,7 @@ const TasksDesktop = () => {
           {t.note && <p className={`text-xs ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>ملاحظة المشرف: {t.note}</p>}
         </div>
         <div className="flex shrink-0">
-          <Button size="sm" variant="ghost" onClick={() => setEditTask({ ...t, due_date: t.due_date || '', assignee_id: t.assignee_id || '', meeting_id: t.meeting_id || '', category_id: t.category_id || '' })}>
+          <Button size="sm" variant="ghost" title="تعديل" onClick={() => { setWhoOpen(''); setEditTask({ ...t, due_date: t.due_date || '', assignee_ids: assigneesOf(t), meeting_id: t.meeting_id || '', category_id: t.category_id || '', files: t.files || [] }); }}>
             <Pencil className="w-4 h-4" />
           </Button>
           <Button size="sm" variant="ghost" onClick={() => removeTask(t)} className="text-red-400 hover:bg-red-500/10"><Trash2 className="w-4 h-4" /></Button>
@@ -249,10 +246,7 @@ const TasksDesktop = () => {
       </div>
       <div className="xl:col-span-3">
         <Label className={muted}>المسؤول</Label>
-        <select value={value.assignee_id} onChange={(e) => onChange({ ...value, assignee_id: e.target.value })} className={`w-full ${selectCls}`} data-testid="task-assignee">
-          {assigneeOptions}
-          <option value={MULTI}>عدة مشرفين…</option>
-        </select>
+        <button type="button" aria-expanded={whoOpen === 'new'} onClick={() => setWhoOpen(whoOpen === 'new' ? '' : 'new')} className={whoCls} data-testid="task-assignee"><span className="truncate">{assigneesText(value.assignee_ids, sheikhs)}</span><ChevronDown className="w-4 h-4 shrink-0" /></button>
       </div>
       <div className="xl:col-span-2">
         <Label className={muted}>آخر موعد (اختياري)</Label>
@@ -280,25 +274,12 @@ const TasksDesktop = () => {
         </div>
       )}
       <div className="xl:col-span-1">
-        <Button onClick={onAdd} className="w-full bg-emerald-600 hover:bg-emerald-700"><Plus className="w-4 h-4" /></Button>
+        <Button onClick={onAdd} disabled={uploading} className="w-full bg-emerald-600 hover:bg-emerald-700"><Plus className="w-4 h-4" /></Button>
       </div>
-      {value.assignee_id === MULTI && (
-        <div className={`col-span-2 xl:col-span-12 rounded-lg border p-2 flex flex-wrap gap-x-4 gap-y-1 ${isDark ? 'border-white/10' : 'border-slate-200'}`} data-testid="task-multi-assignees">
-          <span className={`text-xs ${muted}`}>المشرفون ({(value.assignee_ids || []).length}):</span>
-          <button type="button" className="text-xs text-sky-500 underline"
-            onClick={() => onChange({ ...value, assignee_ids: (value.assignee_ids || []).length === sheikhs.length ? [] : sheikhs.map((x) => x.id) })}>
-            {(value.assignee_ids || []).length === sheikhs.length ? 'إلغاء الكل' : 'تحديد الكل'}
-          </button>
-          {sheikhs.map((sh) => (
-            <label key={sh.id} className={`flex items-center gap-1 text-sm ${strong}`}>
-              <input type="checkbox" checked={(value.assignee_ids || []).includes(sh.id)}
-                onChange={(e) => onChange({ ...value, assignee_ids: e.target.checked ? [...(value.assignee_ids || []), sh.id] : (value.assignee_ids || []).filter((i) => i !== sh.id) })} />
-              {sh.name}
-            </label>
-          ))}
-          <span className={`text-[11px] w-full ${muted}`}>تُنشأ نسخة من المهمة لكل مشرف، وكلٌّ ينجز نسخته.</span>
-        </div>
-      )}
+      {whoOpen === 'new' && <div className="col-span-2 xl:col-span-12"><AssigneeChips ids={value.assignee_ids} sheikhs={sheikhs} onChange={(assignee_ids) => onChange({ ...value, assignee_ids })} /></div>}
+      <div className="col-span-2 xl:col-span-12">
+        <TaskFilesField files={value.files} onChange={(update) => setNewTask((x) => ({ ...x, files: update(x.files) }))} onBusy={setUploading} />
+      </div>
     </div>
   );
 
@@ -470,7 +451,7 @@ const TasksDesktop = () => {
 
       {/* تعديل مهمة */}
       <Dialog open={!!editTask} onOpenChange={(o) => { if (!o) setEditTask(null); }}>
-        <DialogContent className={`max-w-lg ${isDark ? 'bg-slate-900 border-slate-700' : 'bg-white'}`}>
+        <DialogContent className={`max-w-lg max-h-[90vh] overflow-y-auto ${isDark ? 'bg-slate-900 border-slate-700' : 'bg-white'}`}>
           <DialogHeader><DialogTitle className={isDark ? 'text-white' : ''}>تعديل المهمة</DialogTitle></DialogHeader>
           {editTask && (
             <div className="space-y-3">
@@ -485,12 +466,13 @@ const TasksDesktop = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label className={muted}>المسؤول</Label>
-                  <select value={editTask.assignee_id} onChange={(e) => setEditTask({ ...editTask, assignee_id: e.target.value })} className={`w-full ${selectCls}`}>{assigneeOptions}</select>
+                  <button type="button" aria-expanded={whoOpen === 'edit'} onClick={() => setWhoOpen(whoOpen === 'edit' ? '' : 'edit')} className={whoCls} data-testid="edit-assignee"><span className="truncate">{assigneesText(editTask.assignee_ids, sheikhs)}</span><ChevronDown className="w-4 h-4 shrink-0" /></button>
                 </div>
                 <div>
                   <Label className={muted}>آخر موعد (اختياري)</Label>
                   <Input type="date" value={editTask.due_date} onChange={(e) => setEditTask({ ...editTask, due_date: e.target.value })} className={input} />
                 </div>
+                {whoOpen === 'edit' && <div className="col-span-2"><AssigneeChips ids={editTask.assignee_ids} sheikhs={sheikhs} locked={otherCopies(editTask)} onChange={(assignee_ids) => setEditTask({ ...editTask, assignee_ids })} /></div>}
                 <div>
                   <Label className={muted}>الأولوية</Label>
                   <select value={editTask.priority} onChange={(e) => setEditTask({ ...editTask, priority: e.target.value })} className={`w-full ${selectCls}`}>
@@ -517,10 +499,11 @@ const TasksDesktop = () => {
                   {meetings.map((m) => <option key={m.id} value={m.id}>{m.title} ({fmtDate(m.date, { short: true })})</option>)}
                 </select>
               </div>
+              <TaskFilesField files={editTask.files} onChange={(update) => setEditTask((x) => (x ? { ...x, files: update(x.files) } : x))} onBusy={setUploading} />
             </div>
           )}
           <DialogFooter>
-            <Button onClick={saveTask} className="bg-emerald-600 hover:bg-emerald-700">حفظ</Button>
+            <Button onClick={saveTask} disabled={uploading} className="bg-emerald-600 hover:bg-emerald-700">حفظ</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

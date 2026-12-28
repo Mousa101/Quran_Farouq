@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { avatarSrc, onAvatarError } from '../../lib/avatar';
-import { Pick, SearchBox } from './ListParts';
+import { NotAssessed, Pick, SearchBox } from './ListParts';
 
 // اختيار عدة طلاب: شريط البحث والتصفية (ثابت) والقائمة تحته
 export const NO_FILTER = { search: '', from: '' }; // from: '' الكل، none بلا مجموعة، أو معرّف مجموعة
@@ -32,7 +32,8 @@ export const PickerBar = ({ pool, groups, filter, onFilter, picked, onPicked, ca
   );
 };
 
-export const PickerList = ({ pool, groups, filter, picked, onPicked, testId }) => {
+// showAssessed: علامة بجانب من لم يأخذ تقييمه الأولي (عند الإضافة إلى مجموعة)
+export const PickerList = ({ pool, groups, filter, picked, onPicked, showAssessed, testId }) => {
   const list = visible(pool, groups, filter);
   const toggle = (id) => onPicked(picked.includes(id) ? picked.filter((i) => i !== id) : [...picked, id]);
   if (list.length === 0) return <p className="py-12 text-center text-sm text-muted-foreground">{filter.search ? 'لا يوجد طالب بهذا الاسم' : 'لا يوجد طلاب هنا'}</p>;
@@ -45,7 +46,7 @@ export const PickerList = ({ pool, groups, filter, picked, onPicked, testId }) =
             <Box on={picked.includes(s.id)} />
             <img src={avatarSrc(s.profile_image, 'student')} onError={onAvatarError('student')} alt="" className="w-9 h-9 rounded-full object-cover bg-muted shrink-0" />
             <span className="min-w-0">
-              <span className="block font-bold text-foreground leading-5">{s.name}</span>
+              <span className="flex flex-wrap items-center gap-x-2 font-bold text-foreground leading-5">{s.name}{showAssessed && <NotAssessed student={s} />}</span>
               <span className="block text-xs leading-5 text-muted-foreground truncate">{nameOf(groups, s.group_id) || 'بلا مجموعة'}{isWaiting(s) && ' · حسابه غير مفعّل بعد'}</span>
             </span>
           </button>

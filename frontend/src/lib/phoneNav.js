@@ -7,21 +7,27 @@ import { hiddenPathsFor } from './navItems';
 
 // تنقّل الجوال: الشريط السفلي، وزر «+» للإجراءات السريعة، وأقسام صفحة «المزيد».
 
-// التبويب الثاني حسب الدور: أول رابط مسموح من القائمة
-const SECOND_TAB = {
-  admin: ['/student-management', '/groups-overview', '/statistics', '/fees', '/homework'],
-  sheikh: ['/groups', '/groups-overview'],
-  student: ['/my-plan', '/student-tracking', '/my-progress'],
+// تبويبات كل دور بين «الرئيسية» و«المحادثات»، والمسموح منها فقط.
+// إن لم يُسمح بشيء منها (مدير مساعد، أو قسم مخفي) فأول المسموح من instead
+const TABS = {
+  admin: { tabs: ['/student-management', '/group-management', '/sheikh-management'], instead: ['/groups-overview', '/statistics', '/fees', '/homework'] },
+  sheikh: { tabs: ['/groups'], instead: ['/groups-overview'] },
+  student: { tabs: ['/my-plan'], instead: ['/student-tracking', '/my-progress'] },
 };
 const SHORT_LABEL = {
-  '/student-management': 'الطلاب', '/groups-overview': 'المجموعات', '/statistics': 'الإحصائيات',
+  '/student-management': 'الطلاب', '/group-management': 'المجموعات', '/sheikh-management': 'المشرفون',
+  '/groups-overview': 'المجموعات', '/statistics': 'الإحصائيات',
   '/fees': 'الرسوم', '/student-tracking': 'المتابعة', '/notifications': 'الإشعارات',
 };
 
 const asTab = (item) => item && { ...item, label: SHORT_LABEL[item.to] || item.label };
 
-export const secondTab = (role, navItems) =>
-  asTab((SECOND_TAB[role] || []).map((to) => navItems.find((i) => i.to === to)).find(Boolean));
+export const roleTabs = (role, navItems) => {
+  const { tabs = [], instead = [] } = TABS[role] || {};
+  const allowed = (paths) => paths.map((to) => asTab(navItems.find((i) => i.to === to))).filter(Boolean);
+  const mine = allowed(tabs);
+  return mine.length ? mine : allowed(instead).slice(0, 1);
+};
 
 // بديل المحادثة لمن لا يملكها
 export const notificationsTab = (navItems) => asTab(navItems.find((i) => i.to === '/notifications'));
@@ -94,7 +100,7 @@ const SECTIONS = [
     paths: ['/sheikh-management', '/lesson-observations', '/technical-supervision', '/meetings', '/documents', '/curriculum', '/schedule', '/activities'] },
   { title: 'التواصل', paths: ['/announcements', '/sheikh-message', '/chat', '/notifications'] },
   { title: 'الإعدادات',
-    paths: ['/display-settings', '/tracking-settings', '/users', '/admin-accounts', '/audit-log', '/sheikh-edit-profile'] },
+    paths: ['/display-settings', '/tracking-settings', '/users', '/admin-accounts', '/audit-log'] },
 ];
 
 const STUDENT_SECTIONS = [
@@ -115,10 +121,13 @@ const extraItems = (user) => {
 // دخلت في «إحصائيات الطلاب» في الجوال، وتبقى في الموقع
 const MERGED = ['/sheikh-rankings', '/sheikh-analytics'];
 
+// ملف الطالب والمشرف يُفتح من بطاقته أعلى الصفحة
+export const PROFILE_PATHS = ['/edit-profile', '/sheikh-edit-profile'];
+
 export const moreSections = (user, navItems) => {
-  // ملف الطالب يُفتح من بطاقته أعلى الصفحة
-  const items = [...navItems, ...extraItems(user)].filter((i) => i.to !== '/dashboard' && i.to !== '/edit-profile' && !MERGED.includes(i.to))
-    .map((i) => (i.to === '/chat-monitor' ? { ...i, to: '/chat', label: 'المحادثات' } : i)); // صفحة واحدة للقراءة والرد والحذف
+  const items = [...navItems, ...extraItems(user)].filter((i) => i.to !== '/dashboard' && !PROFILE_PATHS.includes(i.to) && !MERGED.includes(i.to))
+    .map((i) => (i.to === '/chat-monitor' ? { ...i, to: '/chat', label: 'المحادثات' } : i)) // صفحة واحدة للقراءة والرد والحذف
+    .map((i) => (i.to === '/statistics' ? { ...i, label: TITLES[i.to] } : i)); // فيها المجموعات والمشرفون أيضًا
   const used = new Set();
   const sections = (user?.role === 'student' ? STUDENT_SECTIONS : SECTIONS).map((s) => ({
     title: s.title,
@@ -132,12 +141,14 @@ export const moreSections = (user, navItems) => {
 
 const TITLES = {
   '/more': 'المزيد',
+  '/statistics': 'الإحصائيات',
   '/chat': 'المحادثات',
   '/initial-assessment': 'تقييم الطلاب',
   '/attendance': 'تسجيل الحضور',
   '/recitations': 'تسجيل التسميع',
   '/assistant': 'مساعد المشرف',
   '/edit-profile': 'ملفي',
+  '/sheikh-edit-profile': 'ملفي',
   '/online-exams': 'اختباراتي',
   '/bulk-operations': 'عمليات جماعية',
   '/admin-rankings': 'ترتيب الطلاب',

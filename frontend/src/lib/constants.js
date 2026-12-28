@@ -13,12 +13,27 @@ export const EMAIL_PLACEHOLDER = 'example@faroq.com';
 
 // أرقام الهواتف الأردنية: 07 ثم 7 أو 8 أو 9 ثم سبعة أرقام (مثال: 0791234567)
 export const PHONE_PLACEHOLDER = '079XXXXXXX';
+// ٠-٩ من لوحة المفاتيح العربية إلى 0-9
+export const latinDigits = (value) => value.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
 export const normalizePhone = (value) => {
-  let digits = (value || '').replace(/[^0-9+]/g, '');
+  let digits = latinDigits(value || '').replace(/[^0-9+]/g, '');
   if (digits.startsWith('+962')) digits = '0' + digits.slice(4);
   else if (digits.startsWith('00962')) digits = '0' + digits.slice(5);
   else if (digits.startsWith('962')) digits = '0' + digits.slice(3);
   return digits.replace(/\+/g, '').slice(0, 10);
+};
+// للعرض والاتصال: الرقم الأردني محليًا (07...) مهما كُتبت مقدمته (962+)، وغير الأردني كما هو
+export const localPhone = (value) => {
+  const number = latinDigits(String(value || '')).replace(/[^0-9+]/g, '');
+  const jordanian = number.match(/^(?:\+|00)?962(\d+)$/);
+  if (jordanian) return `0${jordanian[1].replace(/^0/, '')}`;
+  return /^7[789]\d{7}$/.test(number) ? `0${number}` : number;
+};
+// الرقم كما يطلبه رابط واتساب (مقدمة الدولة بلا +)، أو '' لما ليس رقم جوال كالهاتف الأرضي
+export const whatsappNumber = (value) => {
+  const number = localPhone(value);
+  if (/^07[789]\d{7}$/.test(number)) return `962${number.slice(1)}`;
+  return number.match(/^(?:\+|00)([1-9]\d{7,14})$/)?.[1] || '';
 };
 export const isValidPhone = (value) => !value || /^07[789][0-9]{7}$/.test(value);
 // يرجع رسالة خطأ لأول رقم غير صالح، أو null إذا كانت كل الأرقام صالحة
@@ -28,17 +43,6 @@ export const phoneError = (phones) => {
   }
   return null;
 };
-
-// #5 — قائمة المساجد المعتمدة (الخيار الأخير "أخرى" يفتح حقل كتابة حر)
-export const MOSQUE_OTHER = 'أخرى';
-export const MOSQUES = [
-  'مسجد الفالوجة',
-  'مسجد المغيرة (الاستقلال)',
-  'مسجد صقر شنك',
-  'مسجد السنجوقية',
-  'مسجد أبو بكر (ضاحية الأقصى)',
-  MOSQUE_OTHER,
-];
 
 // #4 — قائمة الصفوف الدراسية بصيغة كتابة موحّدة (لضمان دقة التصفية في التقارير)
 export const SCHOOL_GRADES = [
@@ -55,3 +59,6 @@ export const SCHOOL_GRADES = [
   'الصف الحادي عشر',
   'الصف الثاني عشر',
 ];
+
+// مفاتيح مسودات النصوص الطويلة في الجهاز (useDraft)، تُمسح عند الخروج من الحساب
+export const DRAFT_PREFIX = 'draft:';

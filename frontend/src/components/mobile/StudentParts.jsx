@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { differenceInYears } from 'date-fns';
+import { localPhone } from '../../lib/constants';
 import { formatDate } from '../../lib/utils';
+import { phonesOf } from './DataFields';
 import { FormCard } from './FormParts';
 import { card, Hero, HeroFigures, Ring } from './HomeParts';
 import { secondary } from './ListParts';
 import { AMBER, RED } from './PhoneSheet';
+import { birthText } from './ProfileParts';
 
 // أجزاء مشتركة بين صفحات الطالب عن نفسه وصفحة الطالب عند المشرف والمدير: الأرقام نفسها في المكانين. own: الطالب يقرأ عن نفسه
 
@@ -74,8 +76,6 @@ export const WarningCard = ({ warning: w }) => (
   </li>
 );
 
-export const phonesOf = (own) => [['student_phone', own ? 'هاتفي' : 'هاتف الطالب'], ['father_phone', 'هاتف الأب'], ['mother_phone', 'هاتف الأم']];
-
 export const Line = ({ label, children, ltr }) => (
   <div className="min-h-[48px] px-4 py-2.5 flex items-center justify-between gap-4">
     <span className="text-sm text-muted-foreground shrink-0">{label}</span>
@@ -85,8 +85,6 @@ export const Line = ({ label, children, ltr }) => (
 
 // بيانات الطالب الشخصية كلها. عند المشرف: النقر على الرقم يتصل به
 export const PersonalCards = ({ data, group, own }) => {
-  const born = data.birth_date && new Date(data.birth_date);
-  const age = born && !Number.isNaN(born.getTime()) ? differenceInYears(new Date(), born) : null;
   const average = data.school_average && `${String(data.school_average).replace(/%/g, '')}%`;
   return (
     <>
@@ -99,11 +97,11 @@ export const PersonalCards = ({ data, group, own }) => {
       </FormCard>
       <FormCard title="الهواتف" data-testid="profile-phones">
         {phonesOf(own).map(([key, label]) => (
-          <Line key={key} label={label} ltr={!!data[key]}>{own || !data[key] ? data[key] : <a href={`tel:${data[key]}`} data-testid={`call-${key}`} className="-my-2 py-2 inline-block text-brand">{data[key]}</a>}</Line>
+          <Line key={key} label={label} ltr={!!data[key]}>{own || !data[key] ? localPhone(data[key]) : <a href={`tel:${localPhone(data[key])}`} data-testid={`call-${key}`} className="-my-2 py-2 inline-block text-brand">{localPhone(data[key])}</a>}</Line>
         ))}
       </FormCard>
       <FormCard title={own ? 'عنّي' : 'عنه'}>
-        <Line label="تاريخ الميلاد">{data.birth_date && `${formatDate(data.birth_date)}${age === null ? '' : ` (${age} سنة)`}`}</Line>
+        <Line label="تاريخ الميلاد">{birthText(data.birth_date)}</Line>
         <Line label="المدرسة">{data.school_name}</Line>
         <Line label="الصف">{data.school_grade}</Line>
         <Line label="المعدل" ltr={!!average}>{average}</Line>

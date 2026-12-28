@@ -6,7 +6,7 @@ import { jordanToday } from '../../lib/day';
 import { hiddenPathsFor } from '../../lib/navItems';
 import { getCurrentWeekStart } from '../../lib/trackingWeek';
 import { formatDate } from '../../lib/utils';
-import AnnouncementBanner from '../../components/AnnouncementBanner';
+import AnnouncementCards from '../../components/mobile/AnnouncementCards';
 import { AlertList, card, HeroSkeleton, LoadFailed, Section } from '../../components/mobile/HomeParts';
 import { secondary } from '../../components/mobile/ListParts';
 import { nextNewText, reviewText } from '../../components/mobile/PlanParts';
@@ -54,7 +54,7 @@ const StudentHome = () => {
 
   return (
     <div className="space-y-5" data-testid="student-home">
-      <AnnouncementBanner />
+      <AnnouncementCards />
       {stats ? (
         <StudentHero title={`أهلًا ${user.name}`} stats={stats} hifz={hifz} />
       ) : failed ? <LoadFailed /> : <HeroSkeleton />}

@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import { AlertTriangle, ArrowLeftRight, Award, Key, MoreVertical, RefreshCw, Send, Trash2, User, UserPlus, Users } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Award, Key, RefreshCw, Send, Trash2, User, UserPlus, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { useGroupsData } from '../../hooks/useGroupsData';
 import { useKept, useSave } from '../../hooks/usePhonePage';
 import { avatarSrc, onAvatarError } from '../../lib/avatar';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import ConfirmSheet from './ConfirmSheet';
 import { LoadFailed } from './HomeParts';
 import { Empty, Loading, Pick, SearchBox, secondary, studentsText } from './ListParts';
 import MoveStudents from './MoveStudents';
+import RowMenu from './RowMenu';
 import StudentForm from './StudentForm';
 import { isGrouped, isWaiting } from './StudentPicker';
 import { BonusSheet, NotifySheet, PasswordSheet, WarnSheet } from './StudentSheets';
@@ -80,18 +80,7 @@ const StudentsPhone = () => {
                       <span className="block text-xs text-muted-foreground truncate">{groupName(s)}{isWaiting(s) && ' · حسابه غير مفعّل بعد'}</span>
                     </span>
                   </button>
-                  <DropdownMenu dir="rtl">
-                    <DropdownMenuTrigger className="w-12 h-16 flex items-center justify-center text-muted-foreground active:bg-muted shrink-0" aria-label={`خيارات ${s.name}`} data-testid="student-menu">
-                      <MoreVertical className="w-5 h-5" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="min-w-[210px] [&>[role=menuitem]]:h-12 [&>[role=menuitem]]:gap-3 [&>[role=menuitem]]:text-base">
-                      {actions.map(([label, Icon, run]) => (
-                        <DropdownMenuItem key={label} onSelect={() => run(s)}><Icon className="w-5 h-5" />{label}</DropdownMenuItem>
-                      ))}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => show('delete')(s)} className="text-red-700 dark:text-red-300/90"><Trash2 className="w-5 h-5" />حذف الطالب</DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <RowMenu label={`خيارات ${s.name}`} testId="student-menu" actions={actions.map(([label, Icon, run]) => [label, Icon, () => run(s)])} danger={['حذف الطالب', Trash2, () => show('delete')(s)]} />
                 </li>
               ))}
             </ul>
@@ -104,7 +93,7 @@ const StudentsPhone = () => {
       <MoveStudents canMove open={sheet === 'move'} only={student} groups={groups} students={students} onClose={close} onDone={async (ok) => { await load(); if (ok) close(); }} />
       <WarnSheet open={sheet === 'warn'} student={student} onClose={close} />
       <BonusSheet open={sheet === 'bonus'} student={student} excellence={excellence} onClose={close} />
-      <PasswordSheet open={sheet === 'password'} student={student} onClose={close} />
+      <PasswordSheet open={sheet === 'password'} person={student} onClose={close} />
       <ConfirmSheet open={sheet === 'delete'} busy={busy} title={`حذف ${student?.name || ''}؟`} action="حذف الطالب" onConfirm={remove} onClose={close}
         description="يُحذف حسابه وكل سجلاته نهائيًا: الحضور والتسميع وورق المتابعة والنقاط. لا يمكن استرجاعها." />
     </div>

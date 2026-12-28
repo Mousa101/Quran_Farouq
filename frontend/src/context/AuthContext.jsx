@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useState, useEffect } from 'react';
 import axios from 'axios';
 import { ROLE_SLUGS, rememberLoginRole } from '../lib/authRoutes';
+import { DRAFT_PREFIX } from '../lib/constants';
 import { isNativeApp } from '../lib/nativeApp';
 
 const AuthContext = createContext(null);
@@ -91,19 +92,26 @@ export const AuthProvider = ({ children }) => {
 
   const retryConnection = useCallback(() => fetchUser(), []); // eslint-disable-line
 
-  // role: الدور الذي تخصّه صفحة الدخول — الخادم يرفض حسابات الأدوار الأخرى
-  const login = async (email, password, role = 'student') => {
-    const response = await axios.post(`${API}/auth/${ROLE_SLUGS[role] || 'student'}/login`, { email, password });
-    const { token: newToken, user: userData } = response.data;
-
+  const startSession = ({ token: newToken, user: userData }) => {
     rememberLoginRole(userData.role);
     storeToken(newToken);
     axios.defaults.headers.common['Authorization'] = `Bearer ${newToken}`;
     setToken(newToken);
     setUser(userData);
     refreshUiSettings();
-
     return userData;
+  };
+
+  // role: الدور الذي تخصّه صفحة الدخول — الخادم يرفض حسابات الأدوار الأخرى
+  const login = async (email, password, role = 'student') => {
+    const response = await axios.post(`${API}/auth/${ROLE_SLUGS[role] || 'student'}/login`, { email, password });
+    return startSession(response.data);
+  };
+
+  // تفعيل حساب جديد برمزه، ويدخل به مباشرة
+  const activate = async (email, code) => {
+    const response = await axios.post(`${API}/auth/activate`, { email, activation_code: code });
+    return startSession(response.data);
   };
 
   const refreshUiSettings = async () => {
@@ -145,13 +153,14 @@ export const AuthProvider = ({ children }) => {
       axios.post(`${API}/presence/offline`).catch(() => {});
     }
     clearToken();
+    Object.keys(localStorage).filter((k) => k.startsWith(DRAFT_PREFIX)).forEach((k) => localStorage.removeItem(k));
     delete axios.defaults.headers.common['Authorization'];
     setToken(null);
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, connectionLost, retryConnection, login, register, logout, updateUser: setUser, uiSettings, refreshUiSettings }}>
+    <AuthContext.Provider value={{ user, token, loading, connectionLost, retryConnection, login, activate, register, logout, updateUser: setUser, uiSettings, refreshUiSettings }}>
       {children}
     </AuthContext.Provider>
   );

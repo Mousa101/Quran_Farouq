@@ -11,11 +11,13 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../components/ui/dialog';
 import { toast } from 'sonner';
+import UsersPhone from '../components/mobile/UsersPhone';
+import { useIsPhone } from '../hooks/useIsPhone';
 import { Users, GraduationCap, Shield, Eye, Key, Search } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const UsersPage = () => {
+const UsersDesktop = () => {
   const { user: currentUser } = useAuth();
   const { isDark } = useTheme();
   const [users, setUsers] = useState([]);
@@ -279,5 +281,7 @@ const UsersPage = () => {
     </div>
   );
 };
+
+const UsersPage = () => (useIsPhone() ? <UsersPhone /> : <UsersDesktop />);
 
 export default UsersPage;

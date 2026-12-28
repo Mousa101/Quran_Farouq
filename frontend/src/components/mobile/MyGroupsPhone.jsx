@@ -6,7 +6,7 @@ import { useKept, usePageData } from '../../hooks/usePhonePage';
 import { avatarSrc, onAvatarError } from '../../lib/avatar';
 import { hiddenPathsFor } from '../../lib/navItems';
 import { card, LoadFailed } from './HomeParts';
-import { Empty, Loading, Pick, SearchBox, secondary, studentsText } from './ListParts';
+import { Empty, Loading, NotAssessed, Pick, SearchBox, secondary, studentsText } from './ListParts';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const get = (path) => axios.get(`${API}${path}`).then((r) => r.data || []);
@@ -49,7 +49,7 @@ const MyGroupsPhone = () => {
                 <li key={s.id}>
                   <button type="button" onClick={() => navigate(`/student/${s.id}`)} data-testid="my-student" className="w-full min-h-[64px] px-3 py-2 flex items-center gap-3 text-right active:bg-muted">
                     <img src={avatarSrc(s.profile_image, 'student')} onError={onAvatarError('student')} alt="" className="w-11 h-11 rounded-full object-cover bg-muted shrink-0" />
-                    <span className="flex-1 min-w-0 truncate font-bold text-foreground">{s.name}</span>
+                    <span className="flex-1 min-w-0 flex flex-wrap items-center gap-x-2 font-bold text-foreground leading-5">{s.name}<NotAssessed student={s} /></span>
                     <ChevronLeft className="w-4 h-4 text-muted-foreground shrink-0" />
                   </button>
                 </li>

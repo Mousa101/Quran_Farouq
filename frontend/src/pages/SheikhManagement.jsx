@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import SheikhsPhone from '../components/mobile/SheikhsPhone';
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -19,7 +21,7 @@ import { defaultAvatar, onAvatarError } from '../lib/avatar';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const SheikhManagement = () => {
+const SheikhManagementDesktop = () => {
   const { isDark } = useTheme();
   const [sheikhs, setSheikhs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -550,7 +552,7 @@ const SheikhManagement = () => {
             </div>
             <div>
               <Label className={isDark ? 'text-slate-300' : 'text-slate-700'}>سنوات الخبرة</Label>
-              <Input value={editForm.experience_years} onChange={(e) => setEditForm({ ...editForm, experience_years: e.target.value })} className={isDark ? 'bg-slate-800 border-slate-700 text-white' : ''} />
+              <Input type="number" min="0" value={editForm.experience_years} onChange={(e) => setEditForm({ ...editForm, experience_years: e.target.value })} className={isDark ? 'bg-slate-800 border-slate-700 text-white' : ''} />
             </div>
           </div>
           <DialogFooter className="mt-4">
@@ -606,5 +608,7 @@ const SheikhManagement = () => {
     </div>
   );
 };
+
+const SheikhManagement = () => (useIsPhone() ? <SheikhsPhone /> : <SheikhManagementDesktop />);
 
 export default SheikhManagement;

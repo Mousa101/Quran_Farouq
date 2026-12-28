@@ -55,8 +55,8 @@ export const Section = ({ title, to, linkText = 'الكل', action, children }) 
   </section>
 );
 
-export const StatTiles = ({ items }) => (
-  <div className="grid grid-cols-3 gap-2">
+export const StatTiles = ({ items, cols = 'grid-cols-3' }) => (
+  <div className={`grid gap-2 ${cols}`}>
     {items.map((i) => {
       const body = (
         <>

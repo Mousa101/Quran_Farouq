@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useLiveData } from '../../hooks/useLiveData';
 import { hiddenPathsFor } from '../../lib/navItems';
 import { countAr } from '../../lib/arabicCount';
-import AnnouncementBanner from '../../components/AnnouncementBanner';
+import AnnouncementCards from '../../components/mobile/AnnouncementCards';
 import { AlertList, card, Hero, HeroFigures, HeroSkeleton, LoadFailed, Ring, Section } from '../../components/mobile/HomeParts';
 import { AMBER } from '../../components/mobile/PhoneSheet';
 
@@ -78,7 +78,7 @@ const SheikhHome = () => {
 
   return (
     <div className="space-y-5" data-testid="sheikh-home">
-      <AnnouncementBanner />
+      <AnnouncementCards />
       {today ? groups.length > 0 && <Today overview={today} /> : failed ? <LoadFailed /> : <HeroSkeleton />}
       {today && failed && <LoadFailed />}
 

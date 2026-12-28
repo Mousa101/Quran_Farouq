@@ -11,11 +11,14 @@ import {
   Save, Loader2, Upload, Camera, Check, X
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { readImageFile } from '../lib/avatar';
 import { PHONE_PLACEHOLDER, normalizePhone, phoneError } from '../lib/constants';
+import { useIsPhone } from '../hooks/useIsPhone';
+import TeacherProfilePhone from '../components/mobile/TeacherProfilePhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-const SheikhEditProfile = () => {
+const SheikhEditProfileDesktop = () => {
   const { user, updateUser } = useAuth();
   const { isDark } = useTheme();
   const [loading, setLoading] = useState(true);
@@ -83,21 +86,13 @@ const SheikhEditProfile = () => {
 
     setUploadingImage(true);
     try {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const base64 = event.target.result;
-        setImagePreview(base64);
-        setFormData(prev => ({ ...prev, profileImage: base64 }));
-        setUploadingImage(false);
-        toast.success('تم تحميل الصورة');
-      };
-      reader.onerror = () => {
-        toast.error('فشل في قراءة الصورة');
-        setUploadingImage(false);
-      };
-      reader.readAsDataURL(file);
+      const image = await readImageFile(file);
+      setImagePreview(image);
+      setFormData(prev => ({ ...prev, profileImage: image }));
+      toast.success('تم تحميل الصورة');
     } catch (error) {
-      toast.error('فشل في تحميل الصورة');
+      toast.error('فشل في قراءة الصورة');
+    } finally {
       setUploadingImage(false);
     }
   };
@@ -365,5 +360,8 @@ const SheikhEditProfile = () => {
     </div>
   );
 };
+
+// للجوال شاشته، والوظائف نفسها
+const SheikhEditProfile = () => (useIsPhone() ? <TeacherProfilePhone /> : <SheikhEditProfileDesktop />);
 
 export default SheikhEditProfile;
