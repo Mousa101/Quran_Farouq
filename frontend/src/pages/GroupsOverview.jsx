@@ -81,7 +81,7 @@ const GroupsOverviewDesktop = () => {
         <>
           <p className={`text-sm ${muted}`}>
             يوم {data.day_name || ''} {fmtDate(data.date)}
-            {!data.is_lesson_day && <span className="text-amber-500 mr-2">— ليس من أيام الدوام حسب الجدول</span>}
+            {!data.is_lesson_day && <span className="text-amber-500 mr-2">— {data.holiday || 'ليس من أيام الدوام حسب الجدول'}</span>}
             {data.is_saturday && <span className="text-emerald-500 mr-2">— دوام السبت: تظهر ورقة المتابعة</span>}
           </p>
 

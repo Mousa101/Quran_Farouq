@@ -889,13 +889,8 @@ console.log(stats)
             <div className="space-y-3">
               {stats?.warnings?.list?.map((warning, index) => (
                 <div key={index} className="p-3 rounded-lg bg-red-500/10 border border-red-500/20">
-                  <div className="flex items-center gap-2 mb-1">
-                    <Badge className="bg-red-500/20 text-red-400 text-xs">{warning.type}</Badge>
-                    <span className="text-slate-500 text-xs">
-                      {fmtDate(warning.date)}
-                    </span>
-                  </div>
                   <p className="text-slate-300 text-sm">{warning.message}</p>
+                  <span className="text-slate-500 text-xs">{fmtDate(warning.date || warning.created_at)}</span>
                 </div>
               ))}
             </div>

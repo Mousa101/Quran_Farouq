@@ -8,18 +8,14 @@ import { Textarea } from './ui/textarea';
 import { toast } from 'sonner';
 import { ClipboardList, Loader2 } from 'lucide-react';
 import PlanForm from './mobile/PlanForm';
+import { juzCount } from './mobile/PlanParts';
 import { useIsPhone } from '../hooks/useIsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
-export const MUFASSAL_TARGETS = [5, 10, 15, 20, 25, 30];
-// الترتيب الافتراضي لتحضير المفصّل: من جزء عمّ نزولًا (مطابق للخادم)
-export const defaultMufassalOrder = (n) => Array.from({ length: n }, (_, i) => 30 - i);
-
 const EMPTY = {
   include_new: true, include_review: true,
   direction: 'desc', juz_order: [], pages_per_session: 1, review_pages: 0,
-  mufassal_target: '', mufassal_order: [],
   target_pages: '', target_date: '', start_date: '', notes: '',
 };
 
@@ -30,11 +26,10 @@ const PLAN_KINDS = [
 ];
 
 // اختيار أجزاء بترتيب: النقر يضيف الجزء لآخر القائمة أو يزيله، والأسهم تغيّر الترتيب
-const JuzOrderPicker = ({ order, onChange, limit, hint }) => {
+const JuzOrderPicker = ({ order, onChange, hint }) => {
   const toggle = (j) => {
     if (order.includes(j)) onChange(order.filter((x) => x !== j));
-    else if (!limit || order.length < limit) onChange([...order, j]);
-    else toast.error(`اخترت ${limit} أجزاء — أزل جزءًا أولًا`);
+    else onChange([...order, j]);
   };
   const move = (i, d) => {
     const to = i + d;
@@ -59,7 +54,7 @@ const JuzOrderPicker = ({ order, onChange, limit, hint }) => {
       </div>
       {order.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1">
-          <span className="text-xs text-slate-400">الترتيب{limit ? ` (${order.length}/${limit})` : ''}:</span>
+          <span className="text-xs text-slate-400">الترتيب:</span>
           {order.map((j, i) => (
             <span key={j} className="flex items-center gap-0.5 text-xs bg-emerald-500/20 text-emerald-200 rounded-full px-1">
               <button type="button" aria-label="تقديم" onClick={() => move(i, -1)} disabled={i === 0} className="px-1 disabled:opacity-30">‹</button>
@@ -74,23 +69,25 @@ const JuzOrderPicker = ({ order, onChange, limit, hint }) => {
   );
 };
 
-// خطة الطالب: نوعها (حفظ جديد / مراجعة / الاثنان)، مقدار كل تسميع، ترتيب الأجزاء،
-// تحضير المفصّل (5–30 جزءًا) بترتيب سير الطالب، الهدف وتاريخه.
+// خطة الطالب: نوعها (حفظ جديد / مراجعة / الاثنان)، مقدار كل تسميع، ترتيب الأجزاء، الهدف وتاريخه.
+// تحضير المفصّل يحسبه الخادم من المحفوظ، فيُعرض هنا ولا يُختار.
 const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
   const isPhone = useIsPhone();
   const [form, setForm] = useState(EMPTY);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exists, setExists] = useState(false);
+  const [prep, setPrep] = useState(null);
 
   useEffect(() => {
     if (!open || !student) return undefined;
     let current = true; // خطة طالب أُغلقت نافذته لا تُكتب في نافذة طالب آخر
     setLoading(true);
-    axios.get(`${API}/students/${student.id}/memorization-plan`)
+    axios.get(`${API}/students/${student.id}/hifz-status`)
       .then((r) => {
         if (!current) return;
-        const p = r.data || {};
+        const p = r.data.plan || {};
+        setPrep(r.data.mufassal);
         setExists(!!p.student_id);
         setForm({
           include_new: p.include_new !== false,
@@ -98,9 +95,8 @@ const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
           direction: p.direction || 'desc',
           juz_order: p.juz_order || [],
           pages_per_session: p.pages_per_session || 1,
-          review_pages: p.review_pages || 0,
-          mufassal_target: p.mufassal_target || '',
-          mufassal_order: p.mufassal_order || [],
+          // خطة جديدة لطالب عنده محفوظ: مراجعة جزء في كل تسميع
+          review_pages: p.student_id ? p.review_pages || 0 : (r.data.memorized_juz.length ? 20 : 0),
           target_pages: p.target_pages || '',
           target_date: p.target_date || '',
           start_date: p.start_date || '',
@@ -115,21 +111,9 @@ const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
 
   const num = (v) => (v === '' || v === null ? null : parseInt(v, 10));
   const kind = form.include_new && form.include_review ? 'both' : form.include_new ? 'new' : 'review';
-  const mTarget = num(form.mufassal_target);
-
-  const setMufassal = (n) => setForm((f) => ({
-    ...f,
-    mufassal_target: n || '',
-    // عند تغيير العدد نبدأ بالترتيب الافتراضي (يمكن تعديله بعدها)
-    mufassal_order: n ? defaultMufassalOrder(n) : [],
-    // تحضير المفصّل يحتاج مراجعة — نفعّلها بمقدار جزء إن لم تكن مضبوطة
-    include_review: n ? true : f.include_review,
-    review_pages: n && !num(f.review_pages) ? 20 : f.review_pages,
-  }));
 
   const save = async () => {
     if (form.include_new && form.direction === 'custom' && form.juz_order.length === 0) { toast.error('اختر الأجزاء التي سيحفظها الطالب'); return; }
-    if (mTarget && form.mufassal_order.length !== mTarget) { toast.error(`اختر ${mTarget} أجزاء لترتيب تحضير المفصّل`); return; }
     setSaving(true);
     try {
       await axios.put(`${API}/students/${student.id}/memorization-plan`, {
@@ -139,8 +123,6 @@ const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
         juz_order: form.direction === 'custom' ? form.juz_order : [],
         pages_per_session: num(form.pages_per_session) || 1,
         review_pages: num(form.review_pages) || 0,
-        mufassal_target: mTarget || null,
-        mufassal_order: mTarget ? form.mufassal_order : [],
         target_pages: form.include_new ? num(form.target_pages) : null,
         target_date: form.target_date || null,
         start_date: form.start_date || null,
@@ -172,8 +154,7 @@ const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
         exists={exists}
         form={form}
         setForm={setForm}
-        mufassalTargets={MUFASSAL_TARGETS}
-        onMufassal={setMufassal}
+        prep={prep}
         onSave={save}
       />
     );
@@ -198,9 +179,7 @@ const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
               <div className="grid grid-cols-3 gap-1" data-testid="plan-kind">
                 {PLAN_KINDS.map((k) => (
                   <button key={k.v} type="button" onClick={() => setForm({ ...form, include_new: k.n, include_review: k.r })}
-                    disabled={!!mTarget && !k.r}
-                    title={mTarget && !k.r ? 'تحضير المفصّل يحتاج مراجعة' : ''}
-                    className={`h-9 rounded-md text-sm border disabled:opacity-30 ${kind === k.v ? 'bg-emerald-600 border-emerald-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'}`}
+                    className={`h-9 rounded-md text-sm border ${kind === k.v ? 'bg-emerald-600 border-emerald-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'}`}
                     data-testid={`plan-kind-${k.v}`}>
                     {k.t}
                   </button>
@@ -241,34 +220,16 @@ const MemorizationPlanDialog = ({ student, open, onOpenChange, onSaved }) => {
                 <Input type="number" min="0" max="200" value={form.review_pages}
                   onChange={(e) => setForm({ ...form, review_pages: e.target.value })} className={field} data-testid="plan-review-pages" />
                 <p className="text-xs text-slate-500">
-                  {reviewHint} — {mTarget ? 'يقترح النظام أجزاء التحضير بالترتيب المحدد أدناه.' : 'يقترح النظام أقدم الأجزاء المحفوظة مراجعةً.'}
+                  {reviewHint} — يقترح النظام ما أتمّه حديثًا، ثم أقدم الأجزاء المحفوظة مراجعةً.
                 </p>
               </div>
             )}
 
-            {/* تحضير المفصّل */}
-            <div className="p-3 rounded-lg bg-slate-800/40 border border-amber-500/30 space-y-3" data-testid="plan-mufassal">
-              <p className="text-sm text-slate-200 font-bold">تحضير المفصّل (اختياري)</p>
-              <div className="flex flex-wrap gap-1">
-                <button type="button" onClick={() => setMufassal(null)}
-                  className={`h-8 px-3 rounded-md text-sm border ${!mTarget ? 'bg-slate-600 border-slate-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-300'}`}>
-                  لا يوجد
-                </button>
-                {MUFASSAL_TARGETS.map((n) => (
-                  <button key={n} type="button" onClick={() => setMufassal(n)} data-testid={`mufassal-${n}`}
-                    className={`h-8 px-3 rounded-md text-sm border ${mTarget === n ? 'bg-amber-500 border-amber-400 text-slate-900 font-bold' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'}`}>
-                    {n} جزء
-                  </button>
-                ))}
-              </div>
-              {mTarget ? (
-                <JuzOrderPicker order={form.mufassal_order} limit={mTarget}
-                  onChange={(o) => setForm({ ...form, mufassal_order: o })}
-                  hint={`ترتيب سير الطالب في تحضير الأجزاء (${mTarget} أجزاء). تقترح المراجعة الجزء التالي في هذا الترتيب، وتبدأ من الأول بعد آخر جزء.`} />
-              ) : (
-                <p className="text-xs text-slate-500">اختر عدد الأجزاء إن كان الطالب يحضّر لاختبار المفصّل.</p>
-              )}
-            </div>
+            {/* تحضير المفصّل: تلقائي */}
+            <p className="p-3 rounded-lg bg-slate-800/40 border border-slate-700 text-xs text-slate-400" data-testid="plan-prep">
+              <b className="text-sm text-slate-200">تحضير المفصّل: {prep ? juzCount(prep.target) : 'لا يوجد الآن'}</b><br />
+              يبدأ تلقائيًا مع كل خمسة أجزاء يتمّها الطالب، من الأجزاء المحفوظة فقط.
+            </p>
 
             <div className="p-3 rounded-lg bg-slate-800/50 border border-slate-700 space-y-3">
               <p className="text-sm text-slate-300 font-bold">الهدف (اختياري)</p>

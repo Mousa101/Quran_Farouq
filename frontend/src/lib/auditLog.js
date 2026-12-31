@@ -52,6 +52,8 @@ const GROUPS = {
   'الإدارة': {
     term_reset: ['إغلاق الفصل', 'gone'],
     delete_term: ['حذف الفصل', 'gone'],
+    holiday_add: ['إضافة عطلة'],
+    holiday_delete: ['حذف عطلة'],
     'chat_delete:chat': ['حذف محادثة', 'gone'],
     'chat_delete:chat_message': ['حذف رسالة', 'gone'],
     ui_settings: ['تعديل إعدادات العرض والإشعارات'],

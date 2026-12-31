@@ -94,7 +94,7 @@ const StudentProfileDesktop = () => {
         .catch(() => setAnnualResults([]));
     } catch (error) {
       console.error('Error:', error);
-      toast.error('فشل في تحميل بيانات الطالب');
+      toast.error(error.response?.data?.detail || 'فشل في تحميل بيانات الطالب');
     } finally {
       setLoading(false);
     }
@@ -574,7 +574,7 @@ const StudentProfileDesktop = () => {
                           </Badge>
                         ))}
                       </div>
-                      <span className="text-xs text-slate-400">{formatDateTimeWithDay(rec.created_at)}</span>
+                      <span className="text-xs text-slate-400">{rec.created_at ? formatDateTimeWithDay(rec.created_at) : fmtDate(rec.record_date, { withWeekday: true })}</span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <div className="text-slate-300 text-sm space-y-0.5">

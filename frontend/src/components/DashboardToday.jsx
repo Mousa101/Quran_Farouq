@@ -40,7 +40,7 @@ const DashboardToday = ({ pendingStudents = 0, lateSheikhs = 0, onLateClick }) =
         <h2 className={`flex items-center gap-2 font-bold ${strong}`}>
           <CalendarCheck className="w-5 h-5 text-emerald-500" />
           اليوم{d?.day_name ? ` — ${d.day_name}` : ''}
-          {d && !d.is_lesson_day && <span className="text-[11px] font-normal text-amber-500">(ليس يوم دوام)</span>}
+          {d && !d.is_lesson_day && <span className="text-[11px] font-normal text-amber-500">({d.holiday || 'ليس يوم دوام'})</span>}
         </h2>
         <Link to="/groups-overview" className="text-xs text-emerald-500 flex items-center gap-0.5 hover:underline">
           التفاصيل <ChevronLeft className="w-3.5 h-3.5" />

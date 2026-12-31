@@ -102,7 +102,7 @@ const rowButton = 'h-11 rounded-xl border border-border text-sm font-bold text-f
 // مجموعة اليوم: الحالة والأرقام، ومنها مباشرة إلى الحضور أو التسميع
 export const GroupToday = ({ group, isLessonDay, canAttendance = true, canRecitation = true }) => {
   const status = GROUP_STATUS[group.status] || GROUP_STATUS.none;
-  const quiet = group.status === 'none' && !isLessonDay; // لا تنبيه أحمر في غير أيام الدوام
+  const quiet = group.status === 'none' && (!isLessonDay || group.holiday); // لا تنبيه أحمر في غير أيام الدوام
   return (
     <div className={`${card} p-3`} data-testid="home-group">
       <div className="flex items-center gap-2">
@@ -110,7 +110,7 @@ export const GroupToday = ({ group, isLessonDay, canAttendance = true, canRecita
         {!quiet && <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${status.cls}`}>{status.text}</span>}
       </div>
       <p className="text-sm text-muted-foreground mt-1">
-        حضر {group.present} من {group.students_count} · سمّع {group.recited}
+        {group.holiday && `${group.holiday} · `}حضر {group.present} من {group.students_count} · سمّع {group.recited}
       </p>
       {group.students_count > 0 && (canAttendance || canRecitation) && (
         <div className={`grid gap-2 mt-3 ${canAttendance && canRecitation ? 'grid-cols-2' : ''}`}>
@@ -130,7 +130,7 @@ export const TodayHero = ({ overview }) => {
     <Hero data-testid="home-today">
       <div className="flex items-center gap-4">
         <div className="flex-1 min-w-0">
-          <p className="text-sm opacity-85">حضور {overview.day_name}{!overview.is_lesson_day && ' (ليس يوم دوام)'}</p>
+          <p className="text-sm opacity-85">حضور {overview.day_name}{!overview.is_lesson_day && ` (${overview.holiday || 'ليس يوم دوام'})`}</p>
           <p className="mt-1 text-4xl font-bold leading-tight"><Num value={t.present || 0} /><span className="text-lg font-medium opacity-85"> من {t.students || 0}</span></p>
         </div>
         <Ring value={percent(t.present || 0, t.students || 0)} label="حضور" />

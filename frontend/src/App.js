@@ -500,7 +500,7 @@ function AppRoutes() {
       <Route
         path="/groups-overview"
         element={
-          <ProtectedRoute allow={['admin', 'sheikh']}>
+          <ProtectedRoute allow={['admin']}>
             <Layout>
               <GroupsOverview />
             </Layout>

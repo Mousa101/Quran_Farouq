@@ -152,7 +152,7 @@ const GroupRow = ({ group: g, quiet, onOpen }) => {
           </span>
           <span className="block truncate text-xs leading-5 text-muted-foreground">{teachers(g)}</span>
           {g.students_count > 0 && (
-            <span className="block text-sm leading-6 text-foreground">حضر {g.present} من {g.students_count} · سمّع {g.recited} · سلّم الورقة {g.tracking_sheets}</span>
+            <span className="block text-sm leading-6 text-foreground">{g.holiday && `${g.holiday} · `}حضر {g.present} من {g.students_count} · سمّع {g.recited} · سلّم الورقة {g.tracking_sheets}</span>
           )}
         </span>
         <ChevronLeft className="w-4 h-4 text-muted-foreground shrink-0" />
@@ -215,7 +215,7 @@ const GroupsOverviewPhone = () => {
         <div className="space-y-2" data-testid="overview-loading">{[88, 60, 230].map((h) => <div key={h} className="rounded-2xl bg-muted animate-pulse" style={{ height: h }} />)}</div>
       )) : (
         <>
-          {!data.is_lesson_day && <p className={`px-1 text-sm ${AMBER}`} data-testid="overview-day-note">{data.day_name} ليس من أيام الدوام</p>}
+          {!data.is_lesson_day && <p className={`px-1 text-sm ${AMBER}`} data-testid="overview-day-note">{data.holiday || `${data.day_name} ليس من أيام الدوام`}</p>}
           <section className={`${card} grid grid-cols-3 gap-1 py-3 px-2`} aria-label="مجموع المجموعات">
             <Figure label="حضروا" value={t.present || 0} total={t.students || 0} />
             <Figure label="سمّعوا" value={t.recited || 0} total={t.students || 0} />
@@ -234,7 +234,7 @@ const GroupsOverviewPhone = () => {
               </div>
               {list.length === 0 ? <p className="text-center py-10 text-sm text-muted-foreground">لا توجد مجموعات في هذه الحالة</p> : (
                 <ul className={`${card} divide-y divide-border overflow-hidden`}>
-                  {list.map((g) => <GroupRow key={g.group_id} group={g} quiet={!data.is_lesson_day} onOpen={() => navigate(url(g.group_id))} />)}
+                  {list.map((g) => <GroupRow key={g.group_id} group={g} quiet={!data.is_lesson_day || !!g.holiday} onOpen={() => navigate(url(g.group_id))} />)}
                 </ul>
               )}
             </>

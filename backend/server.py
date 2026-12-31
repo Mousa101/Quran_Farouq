@@ -115,8 +115,14 @@ async def get_active_lesson_days() -> List[str]:
         days = list({s.get("day") for s in slots if s.get("day")})
     return [d for d in days if d]
 
-async def ensure_lesson_day(date_str: str, action_label: str):
-    """يرفض التسجيل إذا كان اليوم خارج أيام الدروس المحدّدة في الجدول (إن وُجدت)."""
+async def ensure_lesson_day(date_str: str, action_label: str, student_ids: List[str]):
+    """يرفض التسجيل إذا كان اليوم عطلة، أو خارج أيام الدروس المحدّدة في الجدول (إن وُجدت)."""
+    holidays = await _holidays_on(date_str)
+    if holidays:
+        for gid in await db.users.distinct("group_id", {"id": {"$in": student_ids}}) or [None]:
+            holiday = _holiday_of(holidays, gid)
+            if holiday:
+                raise HTTPException(status_code=400, detail=f"لا يمكن تسجيل {action_label}: هذا اليوم {_holiday_text(holiday)}")
     lesson_days = await get_active_lesson_days()
     if not lesson_days:
         return  # لا جدول/أيام محددة => لا قيود
@@ -126,6 +132,21 @@ async def ensure_lesson_day(date_str: str, action_label: str):
             status_code=400,
             detail=f"لا يمكن تسجيل {action_label} يوم {day_name} — أيام الدوام حسب الجدول: {'، '.join(lesson_days)}"
         )
+
+
+async def _holidays_on(day: str) -> list:
+    day = str(day)[:10]
+    return await db.holidays.find({"date_from": {"$lte": day}, "date_to": {"$gte": day}}, {"_id": 0}).to_list(100)
+
+
+def _holiday_of(holidays, group_id) -> Optional[dict]:
+    """عطلة المركز كله، أو عطلة المجموعة وحدها."""
+    return next((h for h in holidays if not h.get("group_id") or h["group_id"] == group_id), None)
+
+
+def _holiday_text(holiday) -> str:
+    name = holiday.get("name") or ""
+    return name if name.startswith("عطلة") else f"عطلة: {name}" if name else "عطلة"
 
 async def create_audit_log(actor_id: str, actor_role: str, target_student_id: str, 
                           field_changed: str, old_value: str, new_value: str):
@@ -697,8 +718,40 @@ async def check_app_session(payload: dict):
         raise HTTPException(status_code=401, detail="انتهت الجلسة، سجّل الدخول من جديد")
 
 
+async def ensure_sheikh_reach(sheikh_id: str, student_ids=(), group_ids=()):
+    """المشرف يصل لطلاب مجموعاته، ولمن لم يُوزَّع على مجموعة بعد. من ليس موجودًا تردّ عليه نقطة النهاية نفسها."""
+    students = [i for i in student_ids if isinstance(i, str) and i]
+    groups = [i for i in group_ids if isinstance(i, str) and i]
+    if not students and not groups:
+        return
+    own = await _sheikh_group_ids(sheikh_id)
+    others = [g for g in groups if g not in own]
+    if others and await db.groups.find_one({"id": {"$in": others}}, {"_id": 1}):
+        raise HTTPException(status_code=403, detail="هذه المجموعة ليست من مجموعاتك")
+    if students and await db.users.find_one(
+            {"id": {"$in": students}, "role": "student", "group_id": {"$nin": own + [None, ""]}}, {"_id": 1}):
+        raise HTTPException(status_code=403, detail="هذا الطالب ليس في مجموعاتك")
+
+
+async def enforce_sheikh_scope(request: Request, sheikh_id: str):
+    """أي طلب من مشرف يذكر طالبًا أو مجموعة (في المسار أو الاستعلام أو المحتوى) يُفحص هنا قبل نقطة النهاية."""
+    path, query = request.path_params, request.query_params
+    students = [path.get("student_id"), query.get("student_id"), *(query.get("student_ids") or "").split(",")]
+    groups = [path.get("group_id"), query.get("group_id")]
+    if request.method not in ("GET", "HEAD") and "json" in (request.headers.get("content-type") or ""):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None  # نقطة النهاية ترفضه
+        if isinstance(body, dict):
+            students.append(body.get("student_id"))
+            students.extend(body.get("student_ids") or [])
+            groups.append(body.get("group_id"))
+    await ensure_sheikh_reach(sheikh_id, students, groups)
+
+
 async def enforce_assistant_permissions(request: Request):
-    """Dependency على كل مسارات /api: يقيّد المدير المساعد بأقسامه. لا يمسّ باقي الأدوار."""
+    """Dependency على كل مسارات /api: يقيّد المدير المساعد بأقسامه، والمشرف بطلاب مجموعاته."""
     auth_header = request.headers.get("Authorization") or ""
     if not auth_header.lower().startswith("bearer "):
         return
@@ -708,6 +761,9 @@ async def enforce_assistant_permissions(request: Request):
         return  # نقطة النهاية نفسها بترفض التوكن
     if payload.get("app"):
         await check_app_session(payload)
+    if payload.get("role") == "sheikh":
+        await enforce_sheikh_scope(request, payload.get("user_id"))
+        return
     if payload.get("role") != "admin":
         return
     user = await db.users.find_one(
@@ -1347,6 +1403,7 @@ async def remove_student_from_group(group_id: str, request: AddStudentRequest, c
 
 @api_router.get("/groups/{group_id}/students")
 async def get_group_students(group_id: str, current_user: dict = Depends(get_current_user)):
+    ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")  # فيها هواتف الطلاب وأهلهم
     students = await db.users.find(
         {"group_id": group_id, "role": "student"},
         {"_id": 0, "password_hash": 0}
@@ -1728,6 +1785,8 @@ DB_INDEXES = {
     "recitations_archives": [[("student_id", 1)], [("term_id", 1)]],
     "hifz_history": [[("student_id", 1)]],
     "parent_contacts": [[("student_id", 1)], [("contact_date", -1)]],
+    "holidays": [[("date_to", 1)]],
+    "holiday_records": [[("holiday_id", 1)], [("student_id", 1)]],
     "curriculum_given": [[("curriculum_id", 1)], [("entry_id", 1), ("group_id", 1)]],
     "lesson_observations": [[("id", 1)], [("sheikh_id", 1), ("date", -1)], [("group_id", 1)]],
     "attendance": [[("student_id", 1)], [("term_id", 1)], [("group_id", 1)],
@@ -1974,6 +2033,21 @@ async def update_struggling_criteria_settings(data: StrugglingCriteriaUpdate,
 async def _sheikh_group_ids(sheikh_id):
     groups = await db.groups.find({"sheikh_ids": sheikh_id}, {"_id": 0, "id": 1}).to_list(1000)
     return [g["id"] for g in groups]
+
+
+async def _own_students_query(current_user: dict) -> dict:
+    """شرط القوائم: المشرف يرى سجلات طلاب مجموعاته فقط، ولا قيد على المدير."""
+    if current_user["role"] != "sheikh":
+        return {}
+    gids = await _sheikh_group_ids(current_user["user_id"])
+    return {"student_id": {"$in": await db.users.distinct("id", {"role": "student", "group_id": {"$in": gids}})}}
+
+
+async def _ensure_record_reach(current_user: dict, collection, record_id: str):
+    """السجل يُطلب برقمه هو لا برقم الطالب، فيُفحص صاحبه."""
+    if current_user["role"] == "sheikh":
+        record = await collection.find_one({"id": record_id}, {"_id": 0, "student_id": 1}) or {}
+        await ensure_sheikh_reach(current_user["user_id"], [record.get("student_id")])
 
 
 @api_router.get("/reports/struggling-students")
@@ -2677,20 +2751,35 @@ def _sard_text(r) -> str:
             + (f" (الأخطاء: {errors})" if errors else " (بلا أخطاء)"))
 
 
-def _recitation_days(recs):
-    """أيام التسميع: (سمّع فيها، لم يسمّع، اجتاز). اليوم يُحسب مرة واحدة. منها نسبة التسميع في صفحات الطالب والإحصائيات."""
-    recited, missed, passed = set(), set(), set()
-    for r in recs:
-        day = str(r.get("created_at") or "")[:10]
-        if not day:
-            continue
-        if r.get("did_not_recite"):
-            missed.add(day)
-            continue
-        recited.add(day)
-        if _rec_passed(r):
-            passed.add(day)
-    return len(recited), len(missed), len(passed)
+def _recitation_day(r) -> str:
+    """يوم التسميع. السجلات القديمة قد تخلو من created_at، فالمرجع record_date."""
+    return str(r.get("record_date") or r.get("created_at") or "")[:10]
+
+
+def _recitation_days(recs, atts):
+    """أيام دوام الطالب: (سمّع فيها، لم يسمّع فيها، اجتاز فيها). منها نسبة التسميع في كل الصفحات والتقارير.
+    يوم الدوام يُحسب حين يُسجَّل للطالب فيه شيء، بلا أيام محددة مسبقًا. «لم يسمّع»: سُجّل عليه ذلك، أو غاب (بعذر أو بلا عذر)،
+    أو حضر ولم يُسجَّل له تسميع (من حضر اليوم لا يُحسب عليه قبل أن ينتهي اليوم). سجلات أيام العطل لا تصل إلى هنا (_set_aside)."""
+    recited = {_recitation_day(r) for r in recs if not r.get("did_not_recite")} - {""}
+    passed = {_recitation_day(r) for r in recs if not r.get("did_not_recite") and _rec_passed(r)} - {""}
+    marked = {_recitation_day(r) for r in recs if r.get("did_not_recite")} - {""}
+    today = _jordan_today()
+    school = {day for a in atts if (day := str(a.get("date") or "")[:10]) and (a.get("status") != "present" or day < today)}
+    return recited, (marked | school) - recited, passed
+
+
+def _recitation_rate(recited, missed) -> Optional[float]:
+    """أيام التسميع من أيام الدوام حتى الآن. فارغة إن لم يُسجَّل للطالب شيء بعد."""
+    return round(len(recited) / (len(recited) + len(missed)) * 100, 1) if recited or missed else None
+
+
+def _days_by_student(recs, atts) -> dict:
+    """_recitation_days لكل طالب من سجلات طلاب كثيرين."""
+    by = {}
+    for kind, rows in enumerate((recs, atts)):
+        for x in rows:
+            by.setdefault(x["student_id"], ([], []))[kind].append(x)
+    return {sid: _recitation_days(*lists) for sid, lists in by.items()}
 
 
 @api_router.get("/reports/teachers")
@@ -2964,13 +3053,13 @@ async def _build_student_stats(current_user, group_id=None, student_id=None,
     recs = await db.recitations.find(
         {"student_id": {"$in": sids}},
         {"_id": 0, "student_id": 1, "new_pages": 1, "pages_count": 1, "recitation_type": 1, "review_pages": 1, "term_id": 1,
-         "did_not_recite": 1, "created_at": 1},
+         "did_not_recite": 1, "record_date": 1, "created_at": 1},
     ).to_list(200000)
     att_q = {"student_id": {"$in": sids}}
     track_q = {"student_id": {"$in": sids}}
     if term_id:
         att_q["term_id"] = track_q["term_id"] = term_id
-    atts = await db.attendance.find(att_q, {"_id": 0, "student_id": 1, "status": 1}).to_list(200000)
+    atts = await db.attendance.find(att_q, {"_id": 0, "student_id": 1, "status": 1, "date": 1}).to_list(200000)
     tracks = await db.tracking_sheets.find(
         track_q,
         {"_id": 0, "student_id": 1, "week_start": 1, "data": 1, "points_earned": 1, "created_at": 1},
@@ -3029,7 +3118,7 @@ async def _build_student_stats(current_user, group_id=None, student_id=None,
         review_pages = sum((r.get("review_pages") or 0) for r in scoped)
         satts = att_by.get(s["id"], [])
         present = sum(1 for a in satts if a.get("status") == "present")
-        recited_days, missed_days, _ = _recitation_days(scoped)
+        recited_days, missed_days, _ = _recitation_days(scoped, satts)
         age = _age_from_birthdate(s.get("birth_date"))
         rows.append({
             "student_id": s["id"], "name": s.get("name") or "", "group_name": group_names.get(gid, ""),
@@ -3042,7 +3131,7 @@ async def _build_student_stats(current_user, group_id=None, student_id=None,
             "excused": sum(1 for a in satts if a.get("status") == "excused"),
             # النسبتان كما في صفحة الطالب. فارغة إن لم يُسجَّل له شيء بعد
             "attendance_rate": round(present / len(satts) * 100, 1) if satts else None,
-            "recitation_rate": round(recited_days / (recited_days + missed_days) * 100, 1) if recited_days + missed_days else None,
+            "recitation_rate": _recitation_rate(recited_days, missed_days),
             "tracking": track_by.get(s["id"], 0),
             # تقسيم ورق المتابعة: الصلوات + الجلوس مع القرآن ضمن المدة المختارة
             "tracking_prayers": prayers_by.get(s["id"], 0),
@@ -3239,7 +3328,7 @@ async def _student_report_xlsx(rows, sections, average, once, d0, d1, scope):
         return out
 
     need = set(sections)
-    atts = await per_student("attendance", "date", span) if need & {"attendance", "curriculum"} else {}
+    atts = await per_student("attendance", "date", span) if need & {"attendance", "curriculum", "more"} else {}
     recs = await per_student("recitations", "record_date", span) if need & {"new", "review", "sard", "more"} else {}
     sheets = await per_student("tracking_sheets", "week_start", span) if need & {"prayers", "sitting", "more"} else {}
     contacts = await per_student("parent_contacts", "contact_date", since) if "contacts" in need else {}
@@ -3319,9 +3408,9 @@ async def _student_report_xlsx(rows, sections, average, once, d0, d1, scope):
         if key == "sard":
             told = [r for r in done if r.get("sard_juz")]
             return [len(told), numbers(sorted({j for r in told for j in r["sard_juz"]})), sum(r.get("sard_errors") or 0 for r in told)]
-        recited, missed, _ = _recitation_days(rl)
+        recited, missed, _ = _recitation_days(rl, al)
         daily = sum_prayer_breakdowns(shs)
-        return [row["total_memorization"], len(done), round(recited / (recited + missed) * 100, 1) if recited + missed else None,
+        return [row["total_memorization"], len(done), _recitation_rate(recited, missed),
                 len(shs), max((t.get("week_start") or "" for t in shs), default=""), *(daily[k] for k in PRAYER_KEYS),
                 row["points"], row["age"], row["grade"], row["average"], numbers(row["annual_competition_juz"]),
                 row["annual_score"], numbers(row["young_hafiz_juz"]), row["admin_tested_juz"]]
@@ -4380,7 +4469,7 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
         record_date = recitation_date.strftime("%Y-%m-%d")
 
     # #6 — التحقق أن اليوم من أيام التسميع حسب الجدول المرتبط بالفصل الحالي
-    await ensure_lesson_day(record_date, "التسميع")
+    await ensure_lesson_day(record_date, "التسميع", [recitation_data.student_id])
 
     # التسميع المركّب: الحفظ الجديد والمراجعة مستقلان — يُسجَّل أحدهما دون الآخر،
     # وتُهمَل قيم الجزء غير المؤشَّر (مثل أجزاء مراجعة مقترحة من الخطة) فلا تُحسب صفحاتها.
@@ -4528,23 +4617,14 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
     recitation_dict = recitation.model_dump()
     recitation_dict["created_at"] = recitation_date.isoformat()
 
-    # التسميع الذكي: هل يُتمّ هذا التسميع الجزء؟ (وصل لآخر صفحة ولم يكن مكتملًا من قبل)
-    juz_completed = None
-    jn, pto = recitation_data.juz_number, recitation_data.page_to
-    if new_pages > 0 and jn and isinstance(pto, int) and 1 <= jn <= 30 and pto >= juz_page_range(jn)[1]:
-        done_q = {"student_id": recitation_data.student_id, "juz_number": jn,
-                  "did_not_recite": {"$ne": True}, "page_to": {"$gte": juz_page_range(jn)[1]}}
-        already = await db.recitations.count_documents(done_q) or await db.hifz_history.count_documents(done_q)
-        if not already:
-            juz_completed = jn
+    student_id = recitation_data.student_id
+    juz_completed = recitation_data.juz_number if new_pages > 0 and await _finishes_juz(
+        student_id, recitation_data.juz_number, recitation_data.page_to) else None
 
     recitation_dict["recorded_by"] = current_user["user_id"]
     await db.recitations.insert_one(recitation_dict)
-    if juz_completed:
-        await create_notification_internal(
-            recitation_data.student_id, f"🎉 أتممت حفظ الجزء {juz_completed}",
-            "بارك الله فيك! سيبدأ تسميعك القادم من الجزء التالي حسب خطتك.", "success")
-    
+    mufassal_started = await _on_juz_finished(student_id, juz_completed) if juz_completed else None
+
     # Notify student
     await create_notification_internal(
         recitation_data.student_id,
@@ -4563,7 +4643,8 @@ async def create_recitation(recitation_data: RecitationCreate, current_user: dic
         )
     
     return {"message": "تم تسجيل التسميع بنجاح", "recitation_id": recitation.id, "points_earned": points,
-            "new_pages": new_pages, "review_pages": review_pages, "juz_completed": juz_completed}
+            "new_pages": new_pages, "review_pages": review_pages, "juz_completed": juz_completed,
+            "mufassal_started": mufassal_started}
 
 class RecitationUpdate(BaseModel):
     recitation_type: Optional[str] = None
@@ -4658,8 +4739,12 @@ async def update_recitation(recitation_id: str, data: RecitationUpdate, current_
         new_points = juz_points + partial_points
     
     update_data["points_earned"] = new_points
-    
+
+    finished = _new_pages_of(merged) > 0 and await _finishes_juz(
+        recitation["student_id"], merged.get("juz_number"), merged.get("page_to"))
     await db.recitations.update_one({"id": recitation_id}, {"$set": update_data})
+    if finished:
+        await _on_juz_finished(recitation["student_id"], merged["juz_number"])
     
     # Update student points (difference)
     points_diff = new_points - old_points
@@ -4703,6 +4788,7 @@ async def delete_recitation(recitation_id: str, current_user: dict = Depends(get
 @api_router.get("/recitations/{recitation_id}")
 async def get_recitation(recitation_id: str, current_user: dict = Depends(get_current_user)):
     """Get a single recitation"""
+    await _ensure_record_reach(current_user, db.recitations, recitation_id)
     recitation = await db.recitations.find_one({"id": recitation_id}, {"_id": 0})
     if not recitation:
         raise HTTPException(status_code=404, detail="التسميع غير موجود")
@@ -4790,9 +4876,12 @@ GROUP_ASSISTANT_PERMS = ("attendance", "recitations")
 
 
 async def ensure_can_record(current_user: dict, student_id: str, perm: str):
-    """المشرف/المدير يسجّلون كالمعتاد. الطالب «مساعد المشرف» يسجّل لطلاب مجموعته فقط،
+    """المدير يسجّل للجميع، والمشرف لطلاب مجموعاته. الطالب «مساعد المشرف» يسجّل لطلاب مجموعته فقط،
     وفي الخانات التي حدّدها له المشرف أو المدير. السجل يُنسب لمشرف المجموعة."""
-    if current_user["role"] in ("sheikh", "admin"):
+    if current_user["role"] == "sheikh":
+        await ensure_sheikh_reach(current_user["user_id"], [student_id])
+        return
+    if current_user["role"] == "admin":
         return
     if current_user["role"] == "student":
         me = await db.users.find_one({"id": current_user["user_id"]},
@@ -4812,7 +4901,7 @@ async def mark_attendance(attendance_data: AttendanceCreate, current_user: dict 
     await ensure_can_record(current_user, attendance_data.student_id, "attendance")
 
     # #6 — التحقق أن اليوم من أيام الدوام حسب الجدول المرتبط بالفصل الحالي
-    await ensure_lesson_day(attendance_data.date, "الدوام")
+    await ensure_lesson_day(attendance_data.date, "الدوام", [attendance_data.student_id])
 
     # الحصول على الفصل النشط
     active_term_id = await get_active_term_id()
@@ -4948,7 +5037,7 @@ async def bulk_attendance(data: BulkAttendanceRequest, current_user: dict = Depe
         for rec in data.records:
             await ensure_can_record(current_user, rec.student_id, "attendance")
     # #6 — تحقق مرة واحدة من أن اليوم من أيام الدوام حسب الجدول
-    await ensure_lesson_day(data.date, "الدوام")
+    await ensure_lesson_day(data.date, "الدوام", [r.student_id for r in data.records])
     count = 0
     for rec in data.records:
         if rec.status not in ("present", "absent", "excused"):
@@ -5014,17 +5103,9 @@ class MemorizationPlanIn(BaseModel):
     # مكوّنات الخطة: يمكن إزالة الحفظ الجديد (طالب مراجعة فقط) أو المراجعة
     include_new: bool = True
     include_review: bool = True
-    # تحضير المفصّل: عدد الأجزاء (5/10/…/30) وترتيب سير الطالب في تحضيرها
-    mufassal_target: Optional[int] = None
-    mufassal_order: List[int] = []
 
 
-MUFASSAL_TARGETS = (5, 10, 15, 20, 25, 30)
-
-
-def default_mufassal_order(n: int) -> List[int]:
-    """الترتيب الافتراضي لتحضير المفصّل: آخر n جزءًا من جزء عمّ نزولًا (30، 29، …)."""
-    return list(range(30, 30 - n, -1))
+DEFAULT_REVIEW_PAGES = 20  # جزء كامل: مقدار المراجعة حين تدخل خطةً لا مراجعة فيها
 
 
 # ما يلزم من التسميع لمعرفة أين وصل الطالب. يبقى في hifz_history بعد إغلاق الفصل، ولا يمسّه حذف الفصل.
@@ -5041,16 +5122,16 @@ async def hifz_records(query: dict) -> list:
 
 
 def _new_lessons(recs: list):
-    """تسميعات الحفظ الجديد المحددة الصفحات، والصفحات التي غطّتها في كل جزء، والأجزاء التي أتمّتها."""
+    """تسميعات الحفظ الجديد المحددة الصفحات، والصفحات التي غطّتها في كل جزء، والأجزاء التي أتمّتها (الجزء: تاريخ إتمامه)."""
     lessons = [r for r in recs if r.get("juz_number") and isinstance(r.get("page_from"), int)
                and isinstance(r.get("page_to"), int) and _new_pages_of(r) > 0]
     covered: Dict[int, set] = {}
-    completed = set()
+    completed: Dict[int, str] = {}
     for r in lessons:
         j = r["juz_number"]
         covered.setdefault(j, set()).update(range(r["page_from"], r["page_to"] + 1))
         if r["page_to"] >= juz_page_range(j)[1]:
-            completed.add(j)
+            completed.setdefault(j, r.get("record_date") or "")
     return lessons, covered, completed
 
 
@@ -5072,7 +5153,7 @@ async def carry_memorization(term_id: str) -> int:
             continue
         pages = (s.get("previous_memorization_pages") or 0) + sum(_new_pages_of(r) for r in term)
         juz = set(s.get("previous_memorization_juz") or [])
-        finished = _new_lessons(term)[2] - student_memorized_prev_juz(s)
+        finished = set(_new_lessons(term)[2]) - student_memorized_prev_juz(s)
         covered = _new_lessons(past + term)[1]
         # الأجزاء التي سمّعها كاملة أولًا. وجزء لا تكفي صفحات الطالب لعدّه كاملًا يبقى صفحات، ومتمًّا في خطته
         for j in sorted(finished, key=lambda j: (-len(covered[j]), -j)):
@@ -5088,6 +5169,28 @@ async def carry_memorization(term_id: str) -> int:
     return carried
 
 
+def _last_reviews(recs: list) -> Dict[int, str]:
+    """تاريخ آخر مراجعة لكل جزء (كاملًا أو صفحات منه)."""
+    out: Dict[int, str] = {}
+    for r in recs:
+        reviewed = list(r.get("review_juz") or [])
+        if r.get("partial_review_juz") and (r.get("partial_review_pages") or 0) > 0:
+            reviewed.append(r["partial_review_juz"])
+        for j in reviewed:
+            out[j] = max(out.get(j, ""), r.get("record_date") or "")
+    return out
+
+
+def _review_queue(order: List[int], completed: Dict[int, str], last_review: Dict[int, str]) -> List[int]:
+    """دور المراجعة على كل المحفوظ: ما أتمّه ولم يراجعه بعد (الأحدث أولًا)، ثم ما لم يُراجَع قط، ثم الأقدم مراجعةً."""
+    def turn(j):
+        place, finished, reviewed = order.index(j), completed.get(j, ""), last_review.get(j, "")
+        if reviewed and reviewed >= finished:
+            return 2, reviewed, place
+        return (0, "", -place) if finished else (1, "", place)
+    return sorted(order, key=turn)
+
+
 async def _hifz_state(student: dict) -> dict:
     """حالة حفظ الطالب كاملة: المحفوظ، الجزء الحالي، الاقتراح التالي حسب الخطة، وحالة الخطة."""
     sid = student["id"]
@@ -5096,7 +5199,7 @@ async def _hifz_state(student: dict) -> dict:
 
     new_recs, covered, completed = _new_lessons(recs)
     prev_juz = set(student_memorized_prev_juz(student))
-    memorized = prev_juz | completed
+    memorized = prev_juz | set(completed)
 
     direction = (plan or {}).get("direction") or "desc"
     step = -1 if direction == "desc" else 1
@@ -5150,60 +5253,33 @@ async def _hifz_state(student: dict) -> dict:
         current = {"juz": cur, "start": start, "end": end, "done": done_in_cur,
                    "total": total_in_cur, "remaining": total_in_cur - done_in_cur}
 
-    # المراجعة المقترحة: أقدم الأجزاء المحفوظة مراجعةً (أو التي لم تُراجَع أبدًا)
+    # المراجعة المقترحة من كل الأجزاء المحفوظة، بدورها
     review = None
     review_pages = ((plan or {}).get("review_pages") or 0) if include_review else 0
-    mufassal_target = (plan or {}).get("mufassal_target")
-    mufassal_order = [j for j in ((plan or {}).get("mufassal_order") or []) if 1 <= j <= 30]
-    if mufassal_target and not mufassal_order:
-        mufassal_order = default_mufassal_order(mufassal_target)
+    # المحفوظ بترتيب حفظه: ما قبل التطبيق من الطرف الذي بدأ به (البقرة أو جزء عمّ، وإلا فباتجاه خطته)، ثم ما أتمّه هنا بترتيب إتمامه
+    from_start = 1 in prev_juz if (1 in prev_juz) != (30 in prev_juz) else direction == "asc"
+    order = sorted(prev_juz - set(completed), key=lambda j: (
+        juz_order.index(j) if j in juz_order else 30, j if from_start else -j)) + list(completed)
+    last_review = _last_reviews(recs)
+    queue = [j for j in _review_queue(order, completed, last_review) if j != cur]
+    if review_pages > 0 and queue:
+        full = min(review_pages // 20, len(queue))
+        rest = review_pages % 20
+        review = {"review_juz": queue[:full], "partial_review_juz": None, "partial_review_pages": 0,
+                  "last_reviewed": {str(j): last_review.get(j) for j in queue[:full + 1]}}
+        if rest and len(queue) > full:
+            review["partial_review_juz"] = queue[full]
+            review["partial_review_pages"] = rest
+
+    # تحضير المفصّل: يبدأ وحده مع كل خمسة أجزاء محفوظة، منها فقط، وينتهي حين يجتاز الطالب المفصّل الإداري بمستواها
     mufassal = None
-    if mufassal_target:
-        # تقدّم التحضير: آخر مراجعة لكل جزء في قائمة التحضير، والجزء التالي بالترتيب (دوريًا)
-        prep_last: Dict[int, str] = {}
-        last_prep_juz, last_prep_key = None, ""
-        for r in recs:
-            key = (r.get("record_date") or "") + (r.get("created_at") or "")
-            for j in (r.get("review_juz") or []) + ([r["partial_review_juz"]] if r.get("partial_review_juz") else []):
-                if j in mufassal_order:
-                    prep_last[j] = max(prep_last.get(j, ""), r.get("record_date") or "")
-                    if key >= last_prep_key:
-                        last_prep_juz, last_prep_key = j, key
-        nxt_i = (mufassal_order.index(last_prep_juz) + 1) % len(mufassal_order) if last_prep_juz in mufassal_order else 0
-        mufassal = {
-            "target": mufassal_target, "order": mufassal_order,
-            "reviewed": [j for j in mufassal_order if j in prep_last],
-            "not_memorized": [j for j in mufassal_order if j not in memorized],
-            "next_juz": mufassal_order[nxt_i],
-            "last_reviewed": {str(j): prep_last.get(j) for j in mufassal_order},
-        }
-        if review_pages > 0:
-            seq = mufassal_order[nxt_i:] + mufassal_order[:nxt_i]
-            full = min(review_pages // 20, len(seq))
-            rest = review_pages % 20
-            review = {"review_juz": seq[:full], "partial_review_juz": None, "partial_review_pages": 0,
-                      "mufassal": True, "last_reviewed": {str(j): prep_last.get(j) for j in seq[:full + 1]}}
-            if rest and len(seq) > full:
-                review["partial_review_juz"] = seq[full]
-                review["partial_review_pages"] = rest
-    if review is None and review_pages > 0 and memorized:
-        last_review: Dict[int, str] = {}
-        for r in recs:
-            d = r.get("record_date") or ""
-            for j in (r.get("review_juz") or []):
-                last_review[j] = max(last_review.get(j, ""), d)
-            if r.get("partial_review_juz") and (r.get("partial_review_pages") or 0) > 0:
-                j = r["partial_review_juz"]
-                last_review[j] = max(last_review.get(j, ""), d)
-        pool = sorted((j for j in memorized if j != cur), key=lambda j: (last_review.get(j, ""), j))
-        if pool:
-            full = min(review_pages // 20, len(pool))
-            rest = review_pages % 20
-            review = {"review_juz": pool[:full], "partial_review_juz": None, "partial_review_pages": 0,
-                      "last_reviewed": {str(j): last_review.get(j) for j in pool[:full + 1]}}
-            if rest and len(pool) > full:
-                review["partial_review_juz"] = pool[full]
-                review["partial_review_pages"] = rest
+    target = len(order) // 5 * 5
+    if target and target > (await admin_mufassal_by_student([sid])).get(sid, {}).get("juz", 0):
+        prep = order[:target]
+        since = completed.get(prep[-1], "")  # المراجعة المحسوبة ما بعد إتمام آخر جزء منها
+        mufassal = {"target": target, "order": prep,
+                    "reviewed": [j for j in prep if last_review.get(j, "") > since],
+                    "next_juz": next((j for j in queue if j in prep), None)}
 
     # إجمالي المحفوظ (نفس منطق /progress)
     prev_total = pages_for_juz_list(list(student_memorized_prev_juz(student))) + (student.get("previous_memorization_pages") or 0)
@@ -5221,6 +5297,7 @@ async def _hifz_state(student: dict) -> dict:
         "current": current,
         "suggestion": suggestion,
         "review_suggestion": review,
+        "review_pool": sorted(queue) if review_pages > 0 else [],
         "include_new": include_new,
         "include_review": include_review,
         "mufassal": mufassal,
@@ -5299,13 +5376,6 @@ async def save_memorization_plan(student_id: str, data: MemorizationPlanIn,
         raise HTTPException(status_code=400, detail="الخطة تحتاج الحفظ الجديد أو المراجعة على الأقل")
     if data.include_new and not 1 <= data.pages_per_session <= 20:
         raise HTTPException(status_code=400, detail="مقدار الحفظ في التسميع بين 1 و20 صفحة")
-    if data.mufassal_target is not None and data.mufassal_target not in MUFASSAL_TARGETS:
-        raise HTTPException(status_code=400, detail="تحضير المفصّل: 5 أو 10 أو 15 أو 20 أو 25 أو 30 جزءًا")
-    mufassal_order = list(dict.fromkeys(data.mufassal_order or []))
-    if any(not 1 <= j <= 30 for j in mufassal_order):
-        raise HTTPException(status_code=400, detail="رقم جزء غير صالح في ترتيب التحضير")
-    if data.mufassal_target and mufassal_order and len(mufassal_order) != data.mufassal_target:
-        raise HTTPException(status_code=400, detail=f"اختر {data.mufassal_target} أجزاء لترتيب التحضير (اخترت {len(mufassal_order)})")
     if not 0 <= data.review_pages <= 200:
         raise HTTPException(status_code=400, detail="مقدار المراجعة غير صالح")
     if data.target_pages is not None and not 1 <= data.target_pages <= TOTAL_QURAN_PAGES:
@@ -5320,8 +5390,6 @@ async def save_memorization_plan(student_id: str, data: MemorizationPlanIn,
         "review_pages": data.review_pages if data.include_review else 0,
         "include_new": data.include_new,
         "include_review": data.include_review,
-        "mufassal_target": data.mufassal_target,
-        "mufassal_order": (mufassal_order or default_mufassal_order(data.mufassal_target)) if data.mufassal_target else [],
         "target_pages": data.target_pages if data.include_new else None,  # الهدف للحفظ الجديد فقط
         "target_date": _valid_date(data.target_date, "تاريخ الهدف"),
         "start_date": _valid_date(data.start_date, "تاريخ البداية") or (existing or {}).get("start_date") or _jordan_today(),
@@ -5330,14 +5398,50 @@ async def save_memorization_plan(student_id: str, data: MemorizationPlanIn,
         "updated_at": now,
         "created_at": (existing or {}).get("created_at") or now,
     }
-    await db.memorization_plans.update_one({"student_id": student_id}, {"$set": plan}, upsert=True)
+    # التحضير صار يُحسب من المحفوظ، فيُزال ما اختير يدويًا من قبل
+    await db.memorization_plans.update_one({"student_id": student_id}, {
+        "$set": plan, "$unset": {"mufassal_target": "", "mufassal_order": ""}}, upsert=True)
     if not existing:
         msg = (f"وُضعت لك خطة حفظ: {data.pages_per_session} صفحة في كل تسميع" if data.include_new
                else "وُضعت لك خطة مراجعة")
-        if data.mufassal_target:
-            msg += f" — تحضير المفصّل {data.mufassal_target} أجزاء"
         await create_notification_internal(student_id, "📋 خطة جديدة", msg, "info")
     return plan
+
+
+async def _finishes_juz(student_id: str, juz: Optional[int], page_to: Optional[int]) -> bool:
+    """هل يُتمّ هذا التسميع الجزء؟ (وصل إلى آخر صفحة منه، ولا تسميع محفوظًا أتمّه من قبل)"""
+    if not (juz and 1 <= juz <= 30 and isinstance(page_to, int) and page_to >= juz_page_range(juz)[1]):
+        return False
+    done_q = {"student_id": student_id, "juz_number": juz,
+              "did_not_recite": {"$ne": True}, "page_to": {"$gte": juz_page_range(juz)[1]}}
+    return not (await db.recitations.count_documents(done_q) or await db.hifz_history.count_documents(done_q))
+
+
+async def _on_juz_finished(student_id: str, juz: int) -> Optional[int]:
+    """أتمّ الطالب جزءًا: يدخل مراجعة خطته، ومع كل خمسة أجزاء يُنبَّه هو ومشرفوه إلى تحضير المفصّل.
+    يعيد عدد أجزاء التحضير إن بدأ الآن."""
+    plan = await db.memorization_plans.find_one({"student_id": student_id}, {"_id": 0})
+    if plan and not (plan.get("include_review", True) and plan.get("review_pages")):
+        await db.memorization_plans.update_one({"student_id": student_id}, {
+            "$set": {"include_review": True, "review_pages": DEFAULT_REVIEW_PAGES}})
+    await create_notification_internal(
+        student_id, f"🎉 أتممت حفظ الجزء {juz}",
+        "بارك الله فيك! " + ("دخل الجزء في مراجعتك، و" if plan else "") + "سيبدأ تسميعك القادم من الجزء التالي حسب خطتك.", "success")
+
+    student = await _get_student_or_404(student_id)
+    state = await _hifz_state(student)
+    target = (state["mufassal"] or {}).get("target")
+    if not target or juz in state["previous_juz"] or len(state["memorized_juz"]) != target:
+        return None
+    level = _mufassal_level(str(target))
+    await create_notification_internal(
+        student_id, "📖 حان تحضير المفصّل", f"أتممت {level}، فراجعها استعدادًا لاختبار المفصّل. تجدها في خطتك.", "info")
+    group = await db.groups.find_one({"id": student.get("group_id")}, {"_id": 0}) if student.get("group_id") else None
+    for sheikh_id in group_sheikh_ids(group):
+        await create_notification_internal(
+            sheikh_id, "📖 حان تحضير المفصّل",
+            f"أتمّ {student['name']} {level}، وبدأ تحضيره للمفصّل من أجزائه المحفوظة.", "info")
+    return target
 
 
 @api_router.get("/memorization-plans/status")
@@ -5805,8 +5909,11 @@ async def get_weekly_rankings(
     week_start: Optional[str] = None,
     current_user: dict = Depends(get_current_user)
 ):
-    # Calculate scores for all students
-    students = await db.users.find({"role": "student"}, {"_id": 0}).to_list(1000)
+    # Calculate scores for all students (المشرف: طلاب مجموعاته)
+    student_query = {"role": "student"}
+    if current_user["role"] == "sheikh":
+        student_query["group_id"] = {"$in": await _sheikh_group_ids(current_user["user_id"])}
+    students = await db.users.find(student_query, {"_id": 0}).to_list(1000)
     
     # جلب دفعة واحدة بدل 3 استعلامات لكل طالب (إصلاح N+1)
     sids = [s["id"] for s in students]
@@ -5905,7 +6012,7 @@ async def get_group_rankings(
     att_by = {}
     for a in att_rows:
         att_by.setdefault(a["student_id"], []).append(a)
-    rec_rows = await db.recitations.find({"student_id": {"$in": sids}}, {"_id": 0, "student_id": 1, "did_not_recite": 1, "created_at": 1, "passed_minimum": 1, "passed_review_minimum": 1, "passed_sard": 1}).to_list(100000)
+    rec_rows = await db.recitations.find({"student_id": {"$in": sids}}, {"_id": 0, "student_id": 1, "did_not_recite": 1, "record_date": 1, "created_at": 1}).to_list(100000)
     rec_by = {}
     for r in rec_rows:
         rec_by.setdefault(r["student_id"], []).append(r)
@@ -5918,20 +6025,7 @@ async def get_group_rankings(
         present_count = sum(1 for a in attendance if a["status"] == "present")
         attendance_rate = (present_count / max(len(attendance), 1)) * 100
 
-        recitations = rec_by.get(s["id"], [])
-        recitation_days = set()
-        passed_days = set()
-        for r in recitations:
-            if not r.get("did_not_recite"):
-                created_at = r.get("created_at", "")
-                if created_at:
-                    day = created_at[:10] if isinstance(created_at, str) else created_at.strftime("%Y-%m-%d")
-                    recitation_days.add(day)
-                    if _rec_passed(r):
-                        passed_days.add(day)
-
-        recitation_count = len(recitation_days)  # عدد أيام التسميع
-        passed_count = len(passed_days)  # عدد أيام الاجتياز
+        recitation_count = len(_recitation_days(rec_by.get(s["id"], []), [])[0])  # عدد أيام التسميع
 
         scores.append({
             "student_id": s["id"],
@@ -6018,12 +6112,11 @@ async def get_student_statistics(student_id: str, current_user: dict = Depends(g
     total_review_pages = sum(r.get("review_pages", 0) or 0 for r in recitations)
     total_recitation_points = sum(r.get("points_earned", 0) for r in recitations)
     
-    recitation_days_count, did_not_recite_days_count, passed_days_count = _recitation_days(recitations)
-    total_days_count = recitation_days_count + did_not_recite_days_count
+    recited_days, missed_days, passed_days = _recitation_days(recitations, attendance)
+    status_on = {str(a.get("date") or "")[:10]: a["status"] for a in attendance}
+    unrecorded_days = [{"date": day, "status": status_on[day]}
+                       for day in sorted(missed_days - {_recitation_day(r) for r in recitations})]
 
-    # نسبة التسميع = أيام التسميع الفعلي / إجمالي الأيام (تسميع + لم يسمّع)
-    recitation_rate = round((recitation_days_count / max(total_days_count, 1)) * 100, 1)
-    
     present_count = sum(1 for a in attendance if a["status"] == "present")
     absent_count = sum(1 for a in attendance if a["status"] == "absent")
     excused_count = sum(1 for a in attendance if a["status"] == "excused")
@@ -6144,14 +6237,15 @@ async def get_student_statistics(student_id: str, current_user: dict = Depends(g
         "recitation": {
             "total_new_pages": total_new_pages,
             "total_review_pages": total_review_pages,
-            "passed_days": passed_days_count,  # عدد أيام الاجتياز
-            "recitation_days": recitation_days_count,  # عدد أيام التسميع الفعلي
-            "did_not_recite_days": did_not_recite_days_count,  # عدد أيام "لم يسمّع"
-            "total_days": total_days_count,  # إجمالي الأيام
+            "passed_days": len(passed_days),  # عدد أيام الاجتياز
+            "recitation_days": len(recited_days),  # عدد أيام التسميع الفعلي
+            "did_not_recite_days": len(missed_days),  # سُجّل «لم يسمّع»، أو غاب، أو حضر بلا تسميع
+            "unrecorded_days": unrecorded_days,  # منها ما لا سجل تسميع له: غاب أو حضر فقط
+            "total_days": len(recited_days) + len(missed_days),  # إجمالي الأيام
             "total_points": total_recitation_points,
             "recitations_count": len([r for r in recitations if not r.get("did_not_recite")]),  # إجمالي التسميعات
             "did_not_recite_count": len([r for r in recitations if r.get("did_not_recite")]),  # عدد مرات عدم التسميع
-            "recitation_rate": recitation_rate,  # نسبة التسميع = أيام التسميع / إجمالي الأيام
+            "recitation_rate": _recitation_rate(recited_days, missed_days) or 0,  # نسبة التسميع = أيام التسميع / أيام الدوام
             # أسماء مختصرة تقرأها صفحة "تقدمي" (إصلاح عدم انعكاس التسميع)
             "total": len([r for r in recitations if not r.get("did_not_recite")]),  # مرات التسميع
             "new_memorization": total_new_pages,  # صفحات الحفظ الجديد
@@ -6450,6 +6544,7 @@ async def delete_student(student_id: str, current_user: dict = Depends(get_curre
     await db.points_transactions.delete_many({"student_id": student_id})
     await db.points_adjustments.delete_many({"student_id": student_id})
     await db.hifz_history.delete_many({"student_id": student_id})
+    await db.holiday_records.delete_many({"student_id": student_id})
     await db.activities.update_many({"participants": student_id}, {"$pull": {"participants": student_id}})
     await db.notifications.delete_many({"user_id": student_id})
 
@@ -8138,7 +8233,7 @@ async def get_my_transactions(current_user: dict = Depends(get_current_user)):
 async def get_points_leaderboard(current_user: dict = Depends(get_current_user)):
     """Get top students by points"""
     leaderboard = await db.student_points.find(
-        {},
+        await _own_students_query(current_user),
         {"_id": 0}
     ).sort("total_points", -1).to_list(20)
     
@@ -8452,6 +8547,121 @@ async def get_schedule_lesson_days(current_user: dict = Depends(get_current_user
         "term_name": term.get("name") if term else None,
     }
 
+# ============== أيام العطل ==============
+# ما يُسجَّل في يوم ثم يُجعل عطلة يُحفظ جانبًا في holiday_records فلا يدخل في أي نسبة أو نقاط أو تقرير، ويعود إن حُذفت العطلة
+HOLIDAY_ASIDE = {"attendance": ("date", {}), "recitations": ("record_date", {"did_not_recite": True})}
+
+
+class HolidayIn(BaseModel):
+    date_from: str
+    date_to: Optional[str] = None   # فارغ = يوم واحد
+    name: str = ""
+    group_id: Optional[str] = None  # فارغ = المركز كله
+    confirm: bool = False           # وافق المدير على إخراج ما سُجّل في هذه الأيام من الحساب
+
+
+async def _holiday_records(holiday: dict) -> dict:
+    """ما سُجّل في أيام العطلة: الحضور و«لم يسمّع». التسميع الذي حصل فعلًا يبقى للطالب."""
+    query = {}
+    if holiday["group_id"]:
+        query["student_id"] = {"$in": await db.users.distinct("id", {"role": "student", "group_id": holiday["group_id"]})}
+    return {coll: await db[coll].find({**query, **extra, field: {"$gte": holiday["date_from"], "$lte": holiday["date_to"]}},
+                                      {"_id": 0}).to_list(None)
+            for coll, (field, extra) in HOLIDAY_ASIDE.items()}
+
+
+async def _set_aside(holiday: dict, records: dict):
+    """نسخ ثم حذف: إن انقطع في منتصفه لا يضيع سجل."""
+    for coll, rows in records.items():
+        for r in rows:
+            await db.holiday_records.replace_one({"coll": coll, "record.id": r["id"]}, {
+                "holiday_id": holiday["id"], "coll": coll, "student_id": r["student_id"],
+                "date": r[HOLIDAY_ASIDE[coll][0]], "record": r}, upsert=True)
+        await db[coll].delete_many({"id": {"$in": [r["id"] for r in rows]}})
+    for sid in {r["student_id"] for r in records["attendance"] if r.get("status") == "present"}:
+        await recompute_student_points(sid)
+
+
+async def _bring_back(holiday: dict):
+    """يعيد ما حُفظ جانبًا. ما كان لفصل أُغلق أو لمجموعة تركها الطالب يذهب إلى الأرشيف كبقية سجلاتها."""
+    term_id, changed = await get_active_term_id(), set()
+    async for x in db.holiday_records.find({"holiday_id": holiday["id"]}):
+        r, coll = x["record"], x["coll"]
+        student = await db.users.find_one({"id": x["student_id"]}, {"_id": 0, "group_id": 1})
+        other = _holiday_of([h for h in await _holidays_on(x["date"]) if h["id"] != holiday["id"]], (student or {}).get("group_id"))
+        if other:  # اليوم ما زال عطلة
+            await db.holiday_records.update_one({"_id": x["_id"]}, {"$set": {"holiday_id": other["id"]}})
+            continue
+        if student:
+            old = (r.get("term_id") and r["term_id"] != term_id) or (r.get("group_id") and r["group_id"] != student.get("group_id"))
+            await db[f"{coll}_archives" if old else coll].replace_one({"id": r["id"]}, r, upsert=True)
+            if not old:
+                changed.add(x["student_id"])
+        await db.holiday_records.delete_one({"_id": x["_id"]})
+    for sid in changed:
+        await recompute_student_points(sid)
+
+
+@api_router.get("/schedule/holidays")
+async def get_holidays(current_user: dict = Depends(get_current_user)):
+    """أيام العطل، الأحدث أولًا (للمشرف: عطل المركز ومجموعاته)."""
+    ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    query = {}
+    if current_user["role"] == "sheikh":
+        query = {"group_id": {"$in": [None, *await _sheikh_group_ids(current_user["user_id"])]}}
+    rows = await db.holidays.find(query, {"_id": 0}).sort("date_from", -1).to_list(1000)
+    names = {g["id"]: g["name"] async for g in db.groups.find({}, {"_id": 0, "id": 1, "name": 1})}
+    return [{**h, "text": _holiday_text(h), "group_name": names.get(h.get("group_id"))} for h in rows]
+
+
+@api_router.post("/schedule/holidays")
+async def add_holiday(data: HolidayIn, current_user: dict = Depends(get_current_user)):
+    """يوم عطلة (أو أيام متتالية) في أي وقت، حتى بعد أن مرّ اليوم."""
+    ensure_role(current_user, "admin", "فقط المدير يمكنه تحديد العطل")
+    try:
+        first, last = (datetime.strptime(d, "%Y-%m-%d").date() for d in (data.date_from, data.date_to or data.date_from))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="اختر تاريخ العطلة")
+    if last < first:
+        raise HTTPException(status_code=400, detail="آخر يوم في العطلة قبل أولها")
+    if (last - first).days >= 120:
+        raise HTTPException(status_code=400, detail="العطلة أطول من أربعة أشهر. تأكد من التاريخ")
+    group = await db.groups.find_one({"id": data.group_id}, {"_id": 0, "name": 1}) if data.group_id else None
+    if data.group_id and not group:
+        raise HTTPException(status_code=404, detail="المجموعة غير موجودة")
+    holiday = {"id": str(uuid.uuid4()), "date_from": first.isoformat(), "date_to": last.isoformat(),
+               "name": data.name.strip()[:80], "group_id": data.group_id or None,
+               "created_at": datetime.now(timezone.utc).isoformat(), "created_by": current_user["user_id"]}
+    same = await db.holidays.find_one({"date_from": {"$lte": holiday["date_to"]}, "date_to": {"$gte": holiday["date_from"]},
+                                       "group_id": {"$in": [None, holiday["group_id"]]}}, {"_id": 0})
+    if same:
+        days = same["date_from"] if same["date_from"] == same["date_to"] else f'{same["date_from"]} إلى {same["date_to"]}'
+        raise HTTPException(status_code=400, detail=f"في هذه الأيام عطلة مسجّلة ({_holiday_text(same)}، {days})")
+
+    records = await _holiday_records(holiday)
+    students = {r["student_id"] for rows in records.values() for r in rows}
+    if students and not data.confirm:
+        return {"needs_confirm": True, "students": len(students)}
+    await db.holidays.insert_one(dict(holiday))  # أولًا: يمنع التسجيل في اليوم أثناء النقل
+    await _set_aside(holiday, records)
+    await log_admin_action(current_user, "holiday_add", "holiday", holiday["id"], _holiday_text(holiday),
+                           f'{holiday["date_from"]} إلى {holiday["date_to"]}، {group["name"] if group else "كل المجموعات"}')
+    return {"message": "أُضيفت العطلة", "holiday": holiday}
+
+
+@api_router.delete("/schedule/holidays/{holiday_id}")
+async def delete_holiday(holiday_id: str, current_user: dict = Depends(get_current_user)):
+    ensure_role(current_user, "admin", "فقط المدير يمكنه حذف العطل")
+    holiday = await db.holidays.find_one({"id": holiday_id}, {"_id": 0})
+    if not holiday:
+        raise HTTPException(status_code=404, detail="العطلة غير موجودة")
+    await _bring_back(holiday)
+    await db.holidays.delete_one({"id": holiday_id})
+    await log_admin_action(current_user, "holiday_delete", "holiday", holiday_id, _holiday_text(holiday),
+                           f'{holiday["date_from"]} إلى {holiday["date_to"]}')
+    return {"message": "حُذفت العطلة، وعاد ما كان مسجّلًا في أيامها"}
+
+
 @api_router.get("/schedule/{schedule_id}")
 async def get_schedule(schedule_id: str, current_user: dict = Depends(get_current_user)):
     """Get schedule with slots"""
@@ -8680,8 +8890,10 @@ async def get_sheikh_students_ranking(current_user: dict = Depends(get_current_u
         total_points = points_data.get("total_points", 0) if points_data else 0
         
         # Get attendance stats
-        total_attendance = await db.attendance.count_documents({"student_id": student["id"]})
-        present_attendance = await db.attendance.count_documents({"student_id": student["id"], "status": "present"})
+        attendance = await db.attendance.find(
+            {"student_id": student["id"]}, {"_id": 0, "status": 1, "date": 1}).to_list(None)
+        total_attendance = len(attendance)
+        present_attendance = sum(1 for a in attendance if a["status"] == "present")
         attendance_rate = round((present_attendance / total_attendance * 100), 1) if total_attendance > 0 else 0
         
         # Get recitation stats
@@ -8690,21 +8902,8 @@ async def get_sheikh_students_ranking(current_user: dict = Depends(get_current_u
         total_pages = sum(r.get("page_to", 0) - r.get("page_from", 0) + 1 for r in recitations if r.get("page_from") and r.get("page_to") and not r.get("did_not_recite"))
         
         # حساب نسبة التسميع
-        recitation_days = set()
-        did_not_recite_days = set()
-        for r in recitations:
-            created_at = r.get("created_at", "")
-            if created_at:
-                day = created_at[:10] if isinstance(created_at, str) else created_at.strftime("%Y-%m-%d")
-                if r.get("did_not_recite"):
-                    did_not_recite_days.add(day)
-                else:
-                    recitation_days.add(day)
-        
-        total_recitation_days = len(recitation_days) + len(did_not_recite_days)
-        recitation_rate = round((len(recitation_days) / max(total_recitation_days, 1)) * 100, 1)
-        did_not_recite_count = len([r for r in recitations if r.get("did_not_recite")])
-        
+        recited_days, missed_days, _ = _recitation_days(recitations, attendance)
+
         # Get tracking sheets total points - مجموع نقاط ورق المتابعة
         tracking_sheets = await db.tracking_sheets.find({"student_id": student["id"]}, {"_id": 0}).to_list(100)
         tracking_points_total = sum(sheet.get("points_earned", 0) for sheet in tracking_sheets)
@@ -8727,9 +8926,9 @@ async def get_sheikh_students_ranking(current_user: dict = Depends(get_current_u
             "total_points": total_points,
             "points_percentage": points_percentage,  # نسبة النقاط من 1000
             "attendance_rate": attendance_rate,
-            "recitation_rate": recitation_rate,  # نسبة التسميع
+            "recitation_rate": _recitation_rate(recited_days, missed_days) or 0,  # نسبة التسميع
             "total_recitations": total_recitations,
-            "did_not_recite_count": did_not_recite_count,  # عدد مرات "لم يسمّع"
+            "did_not_recite_count": len(missed_days),  # عدد أيام "لم يسمّع"
             "total_pages": total_pages,
             "tracking_points": tracking_points_total,  # مجموع نقاط ورق المتابعة
             "tracking_percentage": tracking_percentage,  # نسبة ورق المتابعة
@@ -9001,15 +9200,15 @@ async def get_admin_dashboard_stats(current_user: dict = Depends(get_current_use
 
     atts = await db.attendance.find(
         _term_scoped({"student_id": {"$in": student_ids_all}}),
-        {"_id": 0, "student_id": 1, "status": 1}
+        {"_id": 0, "student_id": 1, "status": 1, "date": 1}
     ).to_list(200000)
     recs = await db.recitations.find(
         _term_scoped({"student_id": {"$in": student_ids_all}}),
-        {"_id": 0, "student_id": 1, "did_not_recite": 1}
+        {"_id": 0, "student_id": 1, "did_not_recite": 1, "record_date": 1, "created_at": 1}
     ).to_list(200000)
 
     student_group = {s["id"]: s.get("group_id") for s in students}
-    per_group = {g["id"]: {"present": 0, "att_total": 0, "recited": 0, "rec_total": 0, "students": 0}
+    per_group = {g["id"]: {"present": 0, "att_total": 0, "recited": 0, "rec_days": 0, "rec_total": 0, "students": 0}
                  for g in groups}
 
     for s in students:
@@ -9026,8 +9225,11 @@ async def get_admin_dashboard_stats(current_user: dict = Depends(get_current_use
         gid = student_group.get(r["student_id"])
         if gid in per_group:
             per_group[gid]["rec_total"] += 1
-            if not r.get("did_not_recite"):
-                per_group[gid]["recited"] += 1
+    for sid, (recited, missed, _) in _days_by_student(recs, atts).items():
+        gid = student_group.get(sid)
+        if gid in per_group:
+            per_group[gid]["recited"] += len(recited)
+            per_group[gid]["rec_days"] += len(recited) + len(missed)
 
     def _rate(n: int, d: int) -> float:
         return round(n / d * 100, 1) if d else 0.0
@@ -9036,12 +9238,12 @@ async def get_admin_dashboard_stats(current_user: dict = Depends(get_current_use
         {"role": "sheikh"}, {"_id": 0, "id": 1, "name": 1, "email": 1}
     ).to_list(500)
 
-    empty_stat = {"present": 0, "att_total": 0, "recited": 0, "rec_total": 0, "students": 0}
+    empty_stat = {"present": 0, "att_total": 0, "recited": 0, "rec_days": 0, "rec_total": 0, "students": 0}
     sheikh_stats = []
     for sheikh in sheikhs:
         sheikh_groups = [g for g in groups if sheikh["id"] in group_sheikh_ids(g)]
         group_rows = []
-        t_present = t_att = t_recited = t_rec = t_students = 0
+        t_present = t_att = t_recited = t_days = t_rec = t_students = 0
 
         for g in sheikh_groups:
             st = per_group.get(g["id"], empty_stat)
@@ -9050,11 +9252,12 @@ async def get_admin_dashboard_stats(current_user: dict = Depends(get_current_use
                 "group_name": g["name"],
                 "students_count": st["students"],
                 "attendance_rate": _rate(st["present"], st["att_total"]),
-                "recitation_rate": _rate(st["recited"], st["rec_total"]),
+                "recitation_rate": _rate(st["recited"], st["rec_days"]),
             })
             t_present += st["present"]
             t_att += st["att_total"]
             t_recited += st["recited"]
+            t_days += st["rec_days"]
             t_rec += st["rec_total"]
             t_students += st["students"]
 
@@ -9066,7 +9269,7 @@ async def get_admin_dashboard_stats(current_user: dict = Depends(get_current_use
             "students_count": t_students,
             "recitations_count": t_rec,
             "attendance_rate": _rate(t_present, t_att),
-            "recitation_rate": _rate(t_recited, t_rec),
+            "recitation_rate": _rate(t_recited, t_days),
             "groups": group_rows,
         })
 
@@ -9077,14 +9280,14 @@ async def get_admin_dashboard_stats(current_user: dict = Depends(get_current_use
 
     week_atts = await db.attendance.find(
         {"student_id": {"$in": student_ids_all}, "date": {"$gte": week_start, "$lte": week_end}},
-        {"_id": 0, "student_id": 1, "status": 1}
+        {"_id": 0, "student_id": 1, "status": 1, "date": 1}
     ).to_list(200000)
     week_recs = await db.recitations.find(
         {"student_id": {"$in": student_ids_all}, "record_date": {"$gte": week_start, "$lte": week_end}},
-        {"_id": 0, "student_id": 1, "did_not_recite": 1}
+        {"_id": 0, "student_id": 1, "did_not_recite": 1, "record_date": 1}
     ).to_list(200000)
 
-    week_per_group = {g["id"]: {"present": 0, "att_total": 0, "recited": 0, "rec_total": 0, "students": 0}
+    week_per_group = {g["id"]: {"present": 0, "att_total": 0, "recited": 0, "rec_days": 0, "rec_total": 0, "students": 0}
                       for g in groups}
     for s in students:
         gid = s.get("group_id")
@@ -9100,8 +9303,12 @@ async def get_admin_dashboard_stats(current_user: dict = Depends(get_current_use
         gid = student_group.get(r["student_id"])
         if gid in week_per_group:
             week_per_group[gid]["rec_total"] += 1
-            if not r.get("did_not_recite"):
-                week_per_group[gid]["recited"] += 1
+    week_days = _days_by_student(week_recs, week_atts)
+    for sid, (recited, missed, _) in week_days.items():
+        gid = student_group.get(sid)
+        if gid in week_per_group:
+            week_per_group[gid]["recited"] += len(recited)
+            week_per_group[gid]["rec_days"] += len(recited) + len(missed)
 
     week_groups = []
     for g in groups:
@@ -9112,7 +9319,7 @@ async def get_admin_dashboard_stats(current_user: dict = Depends(get_current_use
             "sheikh_name": "، ".join(sheikh_name_map[i] for i in group_sheikh_ids(g) if i in sheikh_name_map) or "غير معين",
             "students_count": st["students"],
             "attendance_rate": _rate(st["present"], st["att_total"]),
-            "recitation_rate": _rate(st["recited"], st["rec_total"]),
+            "recitation_rate": _rate(st["recited"], st["rec_days"]),
             "attendance_records": st["att_total"],
             "recitation_records": st["rec_total"],
         })
@@ -9121,11 +9328,12 @@ async def get_admin_dashboard_stats(current_user: dict = Depends(get_current_use
     # الإجماليات الأسبوعية كنسب مئوية
     week_present_total = sum(1 for a in week_atts if a.get("status") == "present")
     week_att_records = len(week_atts)
-    week_recited_total = sum(1 for r in week_recs if not r.get("did_not_recite"))
+    week_recited_total = sum(len(recited) for recited, _, _ in week_days.values())
+    week_days_total = week_recited_total + sum(len(missed) for _, missed, _ in week_days.values())
     week_rec_records = len(week_recs)
 
     week_attendance_rate = _rate(week_present_total, week_att_records)
-    week_recitation_rate = _rate(week_recited_total, week_rec_records)
+    week_recitation_rate = _rate(week_recited_total, week_days_total)
 
     return {
         "summary": {
@@ -9306,12 +9514,14 @@ async def create_fee(data: FeeCreate, current_user: dict = Depends(get_current_u
 
 @api_router.get("/fees")
 async def get_fees(student_id: Optional[str] = None, current_user: dict = Depends(get_current_user)):
-    """Get fees - Admin sees all, Student sees their own"""
+    """Get fees - Admin sees all, Student sees their own, Sheikh sees their groups"""
     query = {}
     if current_user["role"] == "student":
         query["student_id"] = current_user["user_id"]
     elif student_id:
         query["student_id"] = student_id
+    else:
+        query = await _own_students_query(current_user)
     
     fees = await db.fees.find(query, {"_id": 0}).sort("created_at", -1).to_list(100000)
 
@@ -10044,7 +10254,8 @@ async def get_homework_submissions(homework_id: str, current_user: dict = Depend
     """Get submissions for a homework (Admin/Sheikh)"""
     ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
     
-    submissions = await db.homework_submissions.find({"homework_id": homework_id}, {"_id": 0}).to_list(500)
+    submissions = await db.homework_submissions.find(
+        {"homework_id": homework_id, **await _own_students_query(current_user)}, {"_id": 0}).to_list(500)
     
     # Add student names
     for sub in submissions:
@@ -10106,6 +10317,7 @@ async def submit_homework(homework_id: str, data: HomeworkSubmitRequest, current
 async def grade_homework(submission_id: str, grade: int, feedback: Optional[str] = None, current_user: dict = Depends(get_current_user)):
     """Grade a homework submission"""
     ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    await _ensure_record_reach(current_user, db.homework_submissions, submission_id)
     
     result = await db.homework_submissions.update_one(
         {"id": submission_id},
@@ -10214,6 +10426,8 @@ async def get_admin_exams(student_id: Optional[str] = None, exam_type: Optional[
         query["student_id"] = current_user["user_id"]
     elif student_id:
         query["student_id"] = student_id
+    else:
+        query = await _own_students_query(current_user)
     
     if exam_type:
         query["exam_type"] = exam_type
@@ -10256,6 +10470,7 @@ async def get_student_exams(student_id: str, current_user: dict = Depends(get_cu
 async def update_admin_exam(exam_id: str, data: AdminExamCreate, current_user: dict = Depends(get_current_user)):
     """Update an exam"""
     ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    await _ensure_record_reach(current_user, db.admin_exams, exam_id)
     
     update_data = {
         "error_count": data.error_count,
@@ -10279,6 +10494,7 @@ async def update_admin_exam(exam_id: str, data: AdminExamCreate, current_user: d
 async def delete_admin_exam(exam_id: str, current_user: dict = Depends(get_current_user)):
     """Delete an exam"""
     ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    await _ensure_record_reach(current_user, db.admin_exams, exam_id)
     
     result = await db.admin_exams.delete_one({"id": exam_id})
     if result.deleted_count == 0:
@@ -10335,6 +10551,8 @@ async def get_tajweed_exams(student_id: Optional[str] = None, current_user: dict
         query["student_id"] = current_user["user_id"]
     elif student_id:
         query["student_id"] = student_id
+    else:
+        query = await _own_students_query(current_user)
     
     exams = await db.tajweed_exams.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
     
@@ -10348,6 +10566,7 @@ async def get_tajweed_exams(student_id: Optional[str] = None, current_user: dict
 async def delete_tajweed_exam(exam_id: str, current_user: dict = Depends(get_current_user)):
     """Delete a tajweed exam"""
     ensure_role(current_user, ["admin", "sheikh"], "غير مصرح لك")
+    await _ensure_record_reach(current_user, db.tajweed_exams, exam_id)
     
     result = await db.tajweed_exams.delete_one({"id": exam_id})
     if result.deleted_count == 0:
@@ -10556,8 +10775,9 @@ async def get_exam_results(exam_id: str, current_user: dict = Depends(get_curren
     if not exam:
         raise HTTPException(status_code=404, detail="الاختبار غير موجود")
     
-    # الحصول على جميع التقديمات
-    submissions = await db.exam_submissions.find({"exam_id": exam_id}, {"_id": 0}).to_list(1000)
+    # الحصول على التقديمات (المشرف: طلاب مجموعاته)
+    submissions = await db.exam_submissions.find(
+        {"exam_id": exam_id, **await _own_students_query(current_user)}, {"_id": 0}).to_list(1000)
     
     # إضافة أسماء الطلاب
     for sub in submissions:
@@ -11116,6 +11336,8 @@ async def get_term_records(term_id: str, student_id: Optional[str] = None, curre
     query = {"term_id": term_id}
     if student_id:
         query["student_id"] = student_id
+    else:
+        query.update(await _own_students_query(current_user))
     
     # جلب الحضور المؤرشف
     attendance_archived = await db.attendance_archives.find(query, {"_id": 0}).to_list(10000)
@@ -11128,10 +11350,7 @@ async def get_term_records(term_id: str, student_id: Optional[str] = None, curre
     recitations_current = await db.recitations.find(query, {"_id": 0}).to_list(10000)
     
     # جلب أرشيف الطلاب للفصل
-    archive_query = {"term_id": term_id}
-    if student_id:
-        archive_query["student_id"] = student_id
-    student_archives = await db.term_archives.find(archive_query, {"_id": 0}).to_list(1000)
+    student_archives = await db.term_archives.find(query, {"_id": 0}).to_list(1000)
     
     return {
         "term": term,
@@ -11342,13 +11561,11 @@ async def export_all_students_excel(term_id: Optional[str] = None, current_user:
             rec_query["$or"] = [{"term_id": term_id_filter}, {"term_id": None}, {"term_id": {"$exists": False}}]
         
         recitation_count = await db.recitations.count_documents(rec_query)
-        did_not_recite_count = await db.recitations.count_documents({
-            "student_id": student_id, "did_not_recite": True,
-            "$or": [{"term_id": term_id_filter}, {"term_id": None}, {"term_id": {"$exists": False}}] if term_id_filter else []
-        } if term_id_filter else {"student_id": student_id, "did_not_recite": True})
-        
-        total_recitation_days = recitation_count + did_not_recite_count
-        recitation_rate = round((recitation_count / total_recitation_days * 100), 1) if total_recitation_days > 0 else 0
+        rec_query.pop("did_not_recite")
+        recited_days, missed_days, _ = _recitation_days(
+            await db.recitations.find(rec_query, {"_id": 0, "did_not_recite": 1, "record_date": 1, "created_at": 1}).to_list(None),
+            await db.attendance.find(att_query, {"_id": 0, "status": 1, "date": 1}).to_list(None))
+        recitation_rate = _recitation_rate(recited_days, missed_days) or 0
         
         # جلب ورق المتابعة
         track_query = {"student_id": student_id}
@@ -13818,8 +14035,10 @@ async def groups_overview(date: Optional[str] = None, current_user: dict = Depen
 
     lesson_days = await get_active_lesson_days()
     day_name = arabic_weekday_of(day)
+    holidays = await _holidays_on(day)
     rows = []
     for g in groups:
+        holiday = _holiday_of(holidays, g["id"])
         g_students = [s for s in students if s.get("group_id") == g["id"]]
         st_rows, recorders = [], {}
         present = absent = excused = recited = not_recited = sheets = 0
@@ -13879,12 +14098,16 @@ async def groups_overview(date: Optional[str] = None, current_user: dict = Depen
             "tracking_sheets": sheets,
             "recorded_by": list(recorders.values()),
             "status": status,
+            "holiday": _holiday_text(holiday) if holiday else None,
             "students": st_rows,
         })
     rows.sort(key=lambda r: r["group_name"])
+    # يوم عطلة: للمركز، أو لكل المجموعات المعروضة
+    day_off = next((r["holiday"] for r in rows), None) if all(r["holiday"] for r in rows) else None
     return {
         "date": day, "day_name": day_name, "is_saturday": is_saturday,
-        "is_lesson_day": (not lesson_days) or (day_name in lesson_days),
+        "is_lesson_day": not day_off and ((not lesson_days) or (day_name in lesson_days)),
+        "holiday": day_off,
         "totals": {
             "groups": len(rows),
             "students": len(students),

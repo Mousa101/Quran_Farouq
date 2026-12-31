@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { Calendar, Plus, Edit, Trash2, Clock, Check, Power } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
 import { useIsPhone } from '../hooks/useIsPhone';
+import Holidays from '../components/Holidays';
 import SchedulePhone from '../components/mobile/SchedulePhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -235,7 +236,7 @@ const ScheduleManagementDesktop = () => {
               <Calendar className="w-6 h-6 text-blue-400" />
             </div>
             <div>
-              <h1 className={`text-2xl font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>إدارة الجداول</h1>
+              <h1 className={`text-2xl font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>{isAdmin ? 'الجداول والعطل' : 'الجدول الدراسي'}</h1>
               <p className={isDark ? 'text-slate-400' : 'text-slate-600'}>إنشاء وإدارة الجداول الدراسية اليومية</p>
             </div>
           </div>
@@ -332,6 +333,8 @@ const ScheduleManagementDesktop = () => {
           )}
         </div>
       </div>
+
+      <Holidays canEdit={isAdmin} groups={groups} />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Schedule List */}

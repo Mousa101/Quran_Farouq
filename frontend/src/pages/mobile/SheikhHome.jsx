@@ -22,7 +22,7 @@ const Today = ({ overview }) => {
           <p className="text-sm opacity-85">حضور {overview.day_name}</p>
           {started
             ? <p className="mt-1 text-4xl font-bold leading-tight"><Num value={t.present} /><span className="text-lg font-medium opacity-85"> من {t.students}</span></p>
-            : <p className="mt-1 text-2xl font-bold leading-tight">{overview.is_lesson_day ? 'لم يُسجّل بعد' : 'ليس يوم دوام'}</p>}
+            : <p className="mt-1 text-2xl font-bold leading-tight">{overview.is_lesson_day ? 'لم يُسجّل بعد' : overview.holiday || 'ليس يوم دوام'}</p>}
         </div>
         {started && <Ring value={(t.present / t.students) * 100} label="حضور" />}
       </div>
@@ -89,13 +89,13 @@ const SheikhHome = () => {
         </p>
       )}
       {groups.length > 0 && works.length > 0 && (
-        <Section title="عملك اليوم" to={shown('/groups-overview') ? '/groups-overview' : undefined} linkText="التفاصيل">
+        <Section title="عملك اليوم">
           <div className={`${card} divide-y divide-border`}>
             {groups.map((g) => (
               <div key={g.group_id} className="p-3" data-testid="home-group">
-                <p className="mb-2 px-1 truncate font-bold text-foreground">{g.group_name}</p>
+                <p className="mb-2 px-1 truncate font-bold text-foreground">{g.group_name}{g.holiday && <span className="text-sm font-medium text-muted-foreground"> · {g.holiday}</span>}</p>
                 <div className={`grid gap-2 ${works.length > 1 ? 'grid-cols-2' : ''}`}>
-                  {works.map(([key, to, label, icon]) => <Work key={key} to={`${to}?group=${g.group_id}`} label={label} icon={icon} {...g.left[key]} urgent={today.is_lesson_day} />)}
+                  {works.map(([key, to, label, icon]) => <Work key={key} to={`${to}?group=${g.group_id}`} label={label} icon={icon} {...g.left[key]} urgent={today.is_lesson_day && !g.holiday} />)}
                 </div>
               </div>
             ))}

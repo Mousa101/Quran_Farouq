@@ -6,6 +6,7 @@ import { useKept, usePageData } from '../../hooks/usePhonePage';
 import { jordanToday } from '../../lib/day';
 import { bellAvailable } from '../../lib/lessonBell';
 import { DAYS, dayIndex, lessonDaysOf, teacherSlots } from '../../lib/schedule';
+import Holidays from '../Holidays';
 import { shortDate } from './FormParts';
 import { LoadFailed, Section, card } from './HomeParts';
 import LessonBellRow from './LessonBellRow';
@@ -84,6 +85,7 @@ const SchedulePhone = () => {
       {schedules.length > 1
         ? <Pick value={schedule.id} onChange={setPicked} label="الجدول" testId="schedule-pick" className="block" options={schedules.map((s) => [s.id, s.is_active ? `${s.name} (الحالي)` : s.name])} />
         : <h2 className="px-1 text-lg font-bold text-foreground break-words">{schedule.name}</h2>}
+      <Holidays />
       <Week key={schedule.id} schedule={schedule} groups={groups} />
     </div>
   );

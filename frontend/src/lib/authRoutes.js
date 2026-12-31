@@ -12,8 +12,12 @@ export const rememberLoginRole = (role) => {
   try { localStorage.setItem(LAST_ROLE_KEY, role); } catch (e) { /* التخزين غير متاح */ }
 };
 
-export const lastLoginPath = () => {
-  let role = null;
-  try { role = localStorage.getItem(LAST_ROLE_KEY); } catch (e) { /* التخزين غير متاح */ }
-  return loginPathFor(role);
+// دور آخر من دخل من هذا الجهاز، أو null إن لم يدخل منه أحد بعد
+export const lastLoginRole = () => {
+  try {
+    const role = localStorage.getItem(LAST_ROLE_KEY);
+    return ROLE_SLUGS[role] ? role : null;
+  } catch (e) { return null; /* التخزين غير متاح */ }
 };
+
+export const lastLoginPath = () => loginPathFor(lastLoginRole());

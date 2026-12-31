@@ -103,7 +103,7 @@ const StudentRecordDesktop = () => {
       
       // تصفية البيانات للفصل الحالي
       const semesterAttendance = filterBySemester(attendance, 'date');
-      const semesterRecitations = filterBySemester(recitations, 'created_at');
+      const semesterRecitations = filterBySemester(recitations, 'record_date');
       const semesterTracking = filterBySemester(trackingSheets, 'week_start');
       
       // إنشاء PDF
@@ -173,7 +173,7 @@ const StudentRecordDesktop = () => {
       
       if (semesterRecitations.length > 0) {
         const recitationData = semesterRecitations.slice(0, 10).map(r => [
-          formatDate(r.created_at),
+          formatDate(r.record_date || r.created_at),
           r.juz_number || '-',
           r.page_from && r.page_to ? `${r.page_from}-${r.page_to}` : '-',
           `${r.points_earned || 0}`
@@ -429,7 +429,7 @@ const StudentRecordDesktop = () => {
                         <Badge className={rec.recitation_type === 'new_memorization' ? 'bg-emerald-500/20 text-emerald-400' : 'bg-blue-500/20 text-blue-400'}>
                           {rec.recitation_type === 'new_memorization' ? 'حفظ جديد' : 'مراجعة'}
                         </Badge>
-                        <span className="text-slate-400 text-sm">{formatDate(rec.created_at)}</span>
+                        <span className="text-slate-400 text-sm">{formatDate(rec.record_date || rec.created_at)}</span>
                       </div>
                       <div className="grid grid-cols-2 gap-2 text-sm">
                         {rec.juz_number && (

@@ -11,7 +11,7 @@ import { hiddenPathsFor } from './navItems';
 // إن لم يُسمح بشيء منها (مدير مساعد، أو قسم مخفي) فأول المسموح من instead
 const TABS = {
   admin: { tabs: ['/student-management', '/group-management', '/sheikh-management'], instead: ['/groups-overview', '/statistics', '/fees', '/homework'] },
-  sheikh: { tabs: ['/groups'], instead: ['/groups-overview'] },
+  sheikh: { tabs: ['/groups'], instead: ['/attendance', '/recitations'] },
   student: { tabs: ['/my-plan'], instead: ['/student-tracking', '/my-progress'] },
 };
 const SHORT_LABEL = {

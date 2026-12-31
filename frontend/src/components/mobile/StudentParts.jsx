@@ -69,7 +69,13 @@ export const LogList = ({ items, render, first = 5, testId, lessText = 'آخر �
 };
 
 const TONE = { high: RED, medium: AMBER };
-export const WarningCard = ({ warning: w }) => (
+// own: كما يراه الطالب، نص الإنذار بلا نوع ولا شدّة
+export const WarningCard = ({ warning: w, own }) => own ? (
+  <li className={`${card} p-4`} data-testid="warning-row">
+    <p className="leading-7 text-foreground whitespace-pre-line break-words">{w.message || w.type_label}</p>
+    <p className="mt-2 text-xs text-muted-foreground">{formatDate(w.display_date)} · {w.issued_by}</p>
+  </li>
+) : (
   <li className={`${card} p-4`} data-testid="warning-row">
     <p className="flex items-start justify-between gap-3"><b className="text-foreground">{w.type_label}</b>{w.severity_label && <b className={`text-sm shrink-0 ${TONE[w.severity] || 'text-muted-foreground'}`}>{w.severity_label}</b>}</p>
     {w.message && <p className="mt-1 text-sm leading-6 text-foreground whitespace-pre-line break-words">{w.message}</p>}

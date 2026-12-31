@@ -16,8 +16,8 @@ const DAY_MS = 24 * 3600 * 1000;
 const LATE_MS = 5 * 60 * 1000; // موعد رنّ أو يرنّ الآن يبقى في القائمة، وLessonBell.java لا يكرره
 const JORDAN = 3 * 3600 * 1000;
 
-// مواعيد الجرس القادمة مرتبة: [{at, title, text}]. حصة تنتهي وأخرى تبدأ في الوقت نفسه: تنبيه واحد
-export const bellEvents = (schedule, slots, groups, now = Date.now(), days = 60) => {
+// مواعيد الجرس القادمة مرتبة: [{at, title, text}]. حصة تنتهي وأخرى تبدأ في الوقت نفسه: تنبيه واحد. لا جرس في العطلة
+export const bellEvents = (schedule, slots, groups, holidays = [], now = Date.now(), days = 60) => {
   const mine = teacherSlots(schedule, slots, groups);
   const names = (list) => [...new Set(list.map((s) => `«${s.subject}»`))].join(' و');
   const groupOf = (s) => groups.find((g) => g.id === s.group_id)?.name;
@@ -28,7 +28,8 @@ export const bellEvents = (schedule, slots, groups, now = Date.now(), days = 60)
   for (let i = 0; i < days; i += 1) {
     const day = new Date(now + JORDAN + i * DAY_MS).toISOString().slice(0, 10);
     if (day < schedule.start_date || (schedule.end_date && day > schedule.end_date)) continue;
-    const today = mine.filter((s) => s.day === DAYS[dayIndex(day)]);
+    const off = holidays.filter((h) => h.date_from <= day && day <= h.date_to);
+    const today = mine.filter((s) => s.day === DAYS[dayIndex(day)] && !off.some((h) => !h.group_id || h.group_id === s.group_id));
     for (const time of [...new Set(today.flatMap((s) => [s.start_time, s.end_time]))].sort()) {
       const at = Date.parse(`${day}T${time}:00+03:00`);
       if (!(at > now - LATE_MS)) continue;

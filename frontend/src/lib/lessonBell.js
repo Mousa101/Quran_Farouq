@@ -27,9 +27,9 @@ export const tryBell = () => bridge().tryLessonBell({ title: 'انتهى وقت 
 // teacher: مشرف يظهر له الجدول. isCurrent: ما زال الحساب نفسه بعد وصول الرد
 export const syncBell = async (teacher, isCurrent = () => true) => {
   if (!teacher || !bellOn()) { await bridge().setLessonBell({ events: [] }); return; }
-  const [schedule, groups] = (await Promise.all([axios.get(`${API}/schedule/active`), axios.get(`${API}/groups`)])).map((r) => r.data);
+  const [schedule, groups, holidays] = (await Promise.all(['/schedule/active', '/groups', '/schedule/holidays'].map((path) => axios.get(`${API}${path}`)))).map((r) => r.data);
   if (!isCurrent() || !bellOn()) return;
-  const events = schedule ? bellEvents(schedule, schedule.slots, groups) : [];
+  const events = schedule ? bellEvents(schedule, schedule.slots, groups, holidays) : [];
   await bridge().setLessonBell({ events });
   if (events.length === 0 || localStorage.getItem(ASKED)) return;
   localStorage.setItem(ASKED, '1');

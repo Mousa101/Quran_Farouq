@@ -3,6 +3,7 @@ import { AlertTriangle, Check, ChevronDown, ClipboardList, Loader2, PartyPopper,
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../ui/sheet';
 import { FormCard, FormRow, NoteField, OpenRow, Stepper, SwitchRow, nativeSelect } from './FormParts';
 import { countAr } from '../../lib/arabicCount';
+import { juzCount } from './PlanParts';
 
 const ALL_JUZ = Array.from({ length: 30 }, (_, i) => i + 1);
 const sorted = (list) => [...(list || [])].sort((a, b) => a - b);
@@ -23,8 +24,8 @@ const PlanLine = ({ hifz, onPlan }) => {
     review && `مراجعة مقترحة: ${[
       review.review_juz?.length ? `الأجزاء ${review.review_juz.join('، ')}` : '',
       review.partial_review_pages ? `${review.partial_review_pages} صفحات من جزء ${review.partial_review_juz}` : '',
-    ].filter(Boolean).join(' و')} (${review.mufassal ? 'حسب ترتيب تحضير المفصّل' : 'الأقدم مراجعةً'})`,
-    mufassal && `تحضير المفصّل (${mufassal.target} أجزاء): روجع ${mufassal.reviewed.length}، والتالي الجزء ${mufassal.next_juz}`,
+    ].filter(Boolean).join(' و')}`,
+    mufassal && `تحضير المفصّل (${juzCount(mufassal.target)}): روجع ${mufassal.reviewed.length}، والتالي الجزء ${mufassal.next_juz}`,
     current && `الجزء ${current.juz}: أُنجز ${current.done} من ${current.total}، متبقٍّ ${current.remaining}`,
     `المحفوظ: ${totals.total_pages} صفحة (${totals.juz_count} جزء مكتمل)`,
     plan && hifz.include_new === false && plan.review_pages > 0 && `الخطة: مراجعة ${plan.review_pages} ص في كل تسميع`,
@@ -150,7 +151,7 @@ const RecitationForm = ({
                   <div data-testid="rec-notes">
                     {weak.includes(form.juz_number) && <Note icon={AlertTriangle} tone={WARN}>جزء ضعيف عند الطالب، يحتاج إلى تركيز ومراجعة</Note>}
                     {warnings.map((w) => <Note key={w} icon={AlertTriangle} tone={WARN}>{w}</Note>)}
-                    {completesJuz && <Note icon={PartyPopper} tone="text-brand">بهذا التسميع يُتمّ الجزء {form.juz_number}، ويُسجَّل محفوظًا وينتقل الاقتراح القادم إلى الجزء التالي</Note>}
+                    {completesJuz && <Note icon={PartyPopper} tone="text-brand">بهذا التسميع يُتمّ الجزء {form.juz_number}، فيدخل في مراجعته وينتقل الحفظ إلى الجزء التالي</Note>}
                   </div>
                 )}
                 <FormRow label="الأخطاء" htmlFor="rec-errors">

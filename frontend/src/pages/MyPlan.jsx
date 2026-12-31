@@ -7,7 +7,7 @@ import { FormCard } from '../components/mobile/FormParts';
 import { card, Hero, HeroFigures, HeroSkeleton, LoadFailed, Ring, Section } from '../components/mobile/HomeParts';
 import { Loading } from '../components/mobile/ListParts';
 import { RED } from '../components/mobile/PhoneSheet';
-import { Mufassal, ofPages, orderText, pagesText } from '../components/mobile/PlanParts';
+import { juzRanges, Mufassal, ofPages, orderText, pagesText } from '../components/mobile/PlanParts';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -42,7 +42,7 @@ const MyPlan = () => {
   const { data, failed } = usePageData(`${user.id}:plan`, () => axios.get(`${API}/students/${user.id}/hifz-status`).then((r) => r.data));
   if (!data) return failed ? <LoadFailed /> : <div className="space-y-5"><HeroSkeleton /><Loading rows={[52, 160]} testId="plan-loading" /></div>;
 
-  const { plan, plan_status: status, mufassal } = data;
+  const { plan, plan_status: status, mufassal, review_pool: pool } = data;
   if (!plan) {
     return (
       <div className="space-y-5 max-w-xl mx-auto">
@@ -52,6 +52,7 @@ const MyPlan = () => {
           <p className="font-bold text-foreground">لم يكتب مشرفك خطة لك بعد</p>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">حين يكتبها تجد هنا هدفك، وما عليك في كل تسميع.</p>
         </div>
+        {mufassal && <Mufassal own mufassal={mufassal} />}
       </div>
     );
   }
@@ -68,6 +69,7 @@ const MyPlan = () => {
         <FormCard data-testid="plan-each">
           {isNew && <Line label="حفظ جديد">{pagesText(plan.pages_per_session || 1)}</Line>}
           {isReview && <Line label="مراجعة">{plan.review_pages > 0 ? pagesText(plan.review_pages) : 'يحددها مشرفك'}</Line>}
+          {pool?.length > 0 && <Line label="أجزاء المراجعة"><span data-testid="plan-pool">{juzRanges(pool)}</span></Line>}
         </FormCard>
       </Section>
       <Section title="سير الخطة">

@@ -17,6 +17,7 @@ import {
   Sparkles, ClipboardList, AlertTriangle, PartyPopper
 } from 'lucide-react';
 import MemorizationPlanDialog from '../components/MemorizationPlanDialog';
+import { juzCount } from '../components/mobile/PlanParts';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
@@ -451,7 +452,10 @@ const RecitationsNew = () => {
       const response = await axios.post(`${API}/recitations`, payload);
       toast.success(`تم تسجيل التسميع بنجاح - ${response.data.points_earned} نقطة`);
       if (response.data.juz_completed) {
-        toast.success(`🎉 أتمّ ${selectedStudent.name} حفظ الجزء ${response.data.juz_completed} — التسميع القادم من الجزء التالي حسب خطته`, { duration: 6000 });
+        toast.success(`🎉 أتمّ ${selectedStudent.name} حفظ الجزء ${response.data.juz_completed}، ودخل في مراجعته`, { duration: 6000 });
+      }
+      if (response.data.mufassal_started) {
+        toast.success(`📖 أتمّ ${juzCount(response.data.mufassal_started)}، وبدأ تحضيره للمفصّل`, { duration: 8000 });
       }
       setDialogOpen(false);
       fetchRecitations();
@@ -572,7 +576,7 @@ const RecitationsNew = () => {
                 ) : <p className="text-slate-300 text-sm">{hifz.include_new === false ? 'خطة مراجعة فقط — بلا حفظ جديد.' : 'لا يوجد جزء متبقٍّ حسب ترتيب الخطة.'}</p>}
                 {hifz.mufassal && (
                   <p className="text-amber-200 text-sm">
-                    تحضير المفصّل ({hifz.mufassal.target} أجزاء): روجع {hifz.mufassal.reviewed.length} — التالي بالترتيب الجزء {hifz.mufassal.next_juz}
+                    تحضير المفصّل ({juzCount(hifz.mufassal.target)}): روجع {hifz.mufassal.reviewed.length} — التالي الجزء {hifz.mufassal.next_juz}
                   </p>
                 )}
                 {hifz.review_suggestion && (
@@ -580,7 +584,7 @@ const RecitationsNew = () => {
                     مراجعة مقترحة: {[
                       hifz.review_suggestion.review_juz?.length ? `الأجزاء ${hifz.review_suggestion.review_juz.join('، ')}` : '',
                       hifz.review_suggestion.partial_review_pages ? `${hifz.review_suggestion.partial_review_pages} صفحات من جزء ${hifz.review_suggestion.partial_review_juz}` : '',
-                    ].filter(Boolean).join(' و')} ({hifz.review_suggestion.mufassal ? 'حسب ترتيب تحضير المفصّل' : 'الأقدم مراجعةً'})
+                    ].filter(Boolean).join(' و')}
                   </p>
                 )}
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">

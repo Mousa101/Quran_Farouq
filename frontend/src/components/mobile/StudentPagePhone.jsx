@@ -28,16 +28,19 @@ const TABS = [['hifz', 'الحفظ'], ['recitation', 'التسميع'], ['attend
 const LOG_FIRST = 8;
 const RECORDS = [['attendance', 'الحضور'], ['recitations', 'التسميع']];
 
+const NO_RECITATION = { present: 'حضر، ولم يُسجَّل له تسميع', absent: 'غاب عن الدوام', excused: 'غاب بعذر' };
 const fetchStudent = async (id) => {
   try {
     const [profile, stats, hifz, warnings, annual, term] = await Promise.all([
       get(`/students/${id}/profile`), get(`/statistics/student/${id}`), get(`/students/${id}/hifz-status`), get(`/students/${id}/warnings`),
       get(`/students/${id}/annual-competition`).catch(() => []), get('/terms/active').catch(() => null)]);
-    const recitations = profile.recitation_records.map((r) => ({ ...r, day: r.record_date || String(r.created_at).slice(0, 10) })).sort((a, b) => b.day.localeCompare(a.day));
+    const recitations = profile.recitation_records.map((r) => ({ ...r, day: r.record_date || String(r.created_at).slice(0, 10) }))
+      .concat(profile.attendance_records.filter((a) => stats.recitation.unrecorded_days.some((d) => d.date === a.date)).map((a) => ({ id: a.id, day: a.date, term_id: a.term_id, did_not_recite: true, notes: NO_RECITATION[a.status] }))).sort((a, b) => b.day.localeCompare(a.day));
     const sheets = [...profile.tracking_sheets].sort((a, b) => b.week_start.localeCompare(a.week_start));
     return { ...profile, recitations, sheets, stats, hifz, warnings, annual, term };
   } catch (e) {
-    if (e.response?.status === 404) return { missing: true }; // حُذف الطالب
+    if (e.response?.status === 404) return { missing: 'هذا الطالب لم يعد موجودًا' };
+    if (e.response?.status === 403) return { missing: 'هذا الطالب ليس في مجموعاتك' };
     throw e;
   }
 };
@@ -171,7 +174,7 @@ const StudentPagePhone = () => {
   const name = data?.student?.name;
   const forPlan = useMemo(() => ({ id: studentId, name }), [studentId, name]); // ثابت: تحديث الصفحة كل دقيقة لا يمسح ما يُكتب في الخطة
   if (!data) return failed ? <LoadFailed /> : <div className="space-y-3"><Loading rows={[64]} /><HeroSkeleton /><Loading rows={[68, 44, 260]} testId="student-loading" /></div>;
-  if (data.missing) return <Empty icon={UserX}>هذا الطالب لم يعد موجودًا</Empty>;
+  if (data.missing) return <Empty icon={UserX}>{data.missing}</Empty>;
 
   const { student, group, is_mine: mine = true, warnings, sheets } = data;
   const hidden = hiddenPathsFor(user.role, uiSettings);

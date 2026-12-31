@@ -6,6 +6,7 @@ import { Button } from './ui/button';
 import MemorizationPlanDialog from './MemorizationPlanDialog';
 import { ClipboardList, Loader2, Pencil, Target, BookOpen } from 'lucide-react';
 import { formatDate as fmtDate } from '../lib/utils';
+import { juzCount } from './mobile/PlanParts';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -72,12 +73,6 @@ const StudentPlanButton = ({ student: studentProp, className = '', size = 'sm', 
                 </>
               )}
               {plan.include_review !== false && <Row k="المراجعة المقترحة" v={plan.review_pages ? `${plan.review_pages} صفحة` : '—'} />}
-              {plan.mufassal_target ? (
-                <>
-                  <Row k="تحضير المفصّل" v={`${plan.mufassal_target} أجزاء`} />
-                  <Row k="ترتيب التحضير" v={(plan.mufassal_order || []).join(' ← ')} />
-                </>
-              ) : null}
               {plan.include_new !== false && <Row k="الهدف" v={plan.target_pages ? `${plan.target_pages} صفحة${plan.target_date ? ` حتى ${fmtDate(plan.target_date)}` : ''}` : '—'} />}
               {plan.include_new === false && plan.target_date && <Row k="حتى تاريخ" v={fmtDate(plan.target_date)} />}
               {plan.start_date && <Row k="بداية الخطة" v={fmtDate(plan.start_date)} />}
@@ -93,8 +88,7 @@ const StudentPlanButton = ({ student: studentProp, className = '', size = 'sm', 
               {status.suggestion && <p className="text-slate-400">التسميع القادم: صفحة {status.suggestion.page_from} – {status.suggestion.page_to}</p>}
               {status.mufassal && (
                 <p className="text-amber-500" data-testid="plan-mufassal-progress">
-                  تحضير المفصّل: روجع {status.mufassal.reviewed.length} من {status.mufassal.target} — الجزء التالي {status.mufassal.next_juz}
-                  {status.mufassal.not_memorized.length > 0 && <span className="text-red-400"> (غير محفوظ بعد: {status.mufassal.not_memorized.join('، ')})</span>}
+                  حان تحضير المفصّل ({juzCount(status.mufassal.target)}: {status.mufassal.order.join('، ')}) — روجع منها {status.mufassal.reviewed.length}
                 </p>
               )}
               {status.review_suggestion && (

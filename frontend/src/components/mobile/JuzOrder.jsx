@@ -1,12 +1,11 @@
 import { useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { toast } from 'sonner';
 import JuzBoard from './JuzBoard';
 
 const moveButton = 'h-11 rounded-xl border border-border bg-card text-foreground text-sm font-bold flex items-center justify-center gap-1 active:bg-muted disabled:opacity-30';
 
 // أجزاء بترتيب سير الطالب: النقر يضيف الجزء لآخر الترتيب أو يزيله، ولتغيير مكان جزء يُختار من السطر ثم يُقدَّم أو يُؤخَّر
-const JuzOrder = ({ order, onChange, limit, testId }) => {
+const JuzOrder = ({ order, onChange, testId }) => {
   const [picked, setPicked] = useState(null);
   const latest = useRef(order); // زر السطر يضيف خمسة أجزاء متتالية قبل إعادة الرسم
   latest.current = order;
@@ -14,9 +13,7 @@ const JuzOrder = ({ order, onChange, limit, testId }) => {
 
   const toggle = (j) => {
     const now = latest.current;
-    if (now.includes(j)) update(now.filter((x) => x !== j));
-    else if (!limit || now.length < limit) update([...now, j]);
-    else toast.error(`اخترت ${limit} أجزاء، أزل جزءًا أولًا`, { id: 'juz-limit' });
+    update(now.includes(j) ? now.filter((x) => x !== j) : [...now, j]);
   };
   const at = order.indexOf(picked);
   const move = (by) => {

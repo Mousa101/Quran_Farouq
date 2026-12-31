@@ -102,9 +102,10 @@ export const AuthProvider = ({ children }) => {
     return userData;
   };
 
-  // role: الدور الذي تخصّه صفحة الدخول — الخادم يرفض حسابات الأدوار الأخرى
+  // role: الدور الذي تخصّه صفحة الدخول — الخادم يرفض حسابات الأدوار الأخرى.
+  // التطبيق بلا روابط يفتح بها كل دور صفحته، فيدخل منه أي حساب، ثم يتذكّر الجهاز دوره (startSession)
   const login = async (email, password, role = 'student') => {
-    const response = await axios.post(`${API}/auth/${ROLE_SLUGS[role] || 'student'}/login`, { email, password });
+    const response = await axios.post(`${API}/auth/${isNativeApp() ? '' : `${ROLE_SLUGS[role] || 'student'}/`}login`, { email, password });
     return startSession(response.data);
   };
 

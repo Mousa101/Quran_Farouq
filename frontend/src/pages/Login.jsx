@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '../co
 import { BookOpen, Mail, Lock, Loader2, Eye, EyeOff, GraduationCap, Shield } from 'lucide-react';
 import { toast } from 'sonner';
 import { EMAIL_PLACEHOLDER } from '../lib/constants';
-import { loginPathFor, registerPathFor } from '../lib/authRoutes';
+import { lastLoginRole, registerPathFor } from '../lib/authRoutes';
 import { isNativeApp } from '../lib/nativeApp';
 import { useIsPhone } from '../hooks/useIsPhone';
 import LoginPhone from '../components/mobile/LoginPhone';
@@ -20,12 +20,10 @@ const ROLE_PAGES = {
   admin: { icon: Shield, title: 'دخول الإدارة', description: 'أدخل بيانات حساب المدير', registerLabel: 'أنشئ حساب مدير' },
 };
 
-// في المتصفح تُرسَل لكل فئة صفحتها برابط؛ التطبيق بلا شريط عنوان فنعرض اختيار نوع الحساب
-const APP_ROLES = [['student', 'طالب'], ['sheikh', 'مشرف'], ['admin', 'إدارة']];
-
 const LoginDesktop = ({ role }) => {
   const selectedRole = ROLE_PAGES[role] ? role : 'student';
   const rolePage = ROLE_PAGES[selectedRole];
+  const titled = !isNativeApp() || lastLoginRole() === selectedRole; // أول فتح للتطبيق لا يُعرف فيه الدور
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -81,23 +79,13 @@ const LoginDesktop = ({ role }) => {
             </div>
             <CardTitle className="text-xl md:text-2xl font-bold text-white font-cairo flex items-center justify-center gap-2">
               <rolePage.icon className="w-5 h-5 md:w-6 md:h-6 text-emerald-400" />
-              {rolePage.title}
+              {titled ? rolePage.title : 'تسجيل الدخول'}
             </CardTitle>
             <CardDescription className="text-slate-400 text-sm md:text-base">
               {rolePage.description}
             </CardDescription>
           </CardHeader>
           <CardContent className="p-4 md:p-6 pt-0">
-            {isNativeApp() && (
-              <nav aria-label="نوع الحساب" className="grid grid-cols-3 gap-1 p-1 mb-5 rounded-xl bg-slate-800/60" data-testid="app-role-switch">
-                {APP_ROLES.map(([key, label]) => (
-                  <Link key={key} to={loginPathFor(key)} replace aria-current={key === selectedRole ? 'page' : undefined}
-                    className={`h-11 flex items-center justify-center rounded-lg text-sm font-bold ${key === selectedRole ? 'bg-emerald-500 text-white' : 'text-slate-300'}`}>
-                    {label}
-                  </Link>
-                ))}
-              </nav>
-            )}
             <form onSubmit={handleSubmit} className="space-y-4 md:space-y-6">
               <div className="space-y-2">
                 <Label htmlFor="email" className="text-slate-300 text-sm md:text-base">البريد الإلكتروني</Label>
