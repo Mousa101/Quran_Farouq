@@ -678,10 +678,6 @@ const ScheduleManagementDesktop = () => {
   );
 };
 
-const ScheduleManagement = () => {
-  const { user } = useAuth();
-  const isPhone = useIsPhone();
-  return isPhone && user?.role === 'sheikh' ? <SchedulePhone /> : <ScheduleManagementDesktop />;
-};
+const ScheduleManagement = () => (useIsPhone() ? <SchedulePhone /> : <ScheduleManagementDesktop />);
 
 export default ScheduleManagement;

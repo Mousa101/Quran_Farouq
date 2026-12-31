@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { format, parseISO } from 'date-fns';
 import { CalendarDays, ChevronDown, Clock, Eye, EyeOff, Minus, Plus } from 'lucide-react';
+import { toast } from 'sonner';
 import { latinDigits } from '../../lib/constants';
 import { formatClock } from '../../lib/utils';
 import { Switch } from '../ui/switch';
@@ -89,6 +90,22 @@ export const PasswordField = ({ testId, autoComplete = 'new-password', ...props 
     <TextField {...props} dir="ltr" type={shown ? 'text' : 'password'} autoComplete={autoComplete} data-testid={testId}
       suffix={<button type="button" onClick={() => setShown(!shown)} aria-label={shown ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'} data-testid={`${testId}-show`} className="h-11 flex items-center">{shown ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}</button>} />
   );
+};
+
+// زر يختار ملفًا من الهاتف بامتداد واحد. children(open): شكل الزر
+const FILE_TYPES = { pdf: ['application/pdf', 'اختر ملفًا بصيغة PDF'], xlsx: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'اختر ملف Excel بصيغة xlsx'] };
+export const FilePicker = ({ type, onPick, testId, children, maxMb = 10 }) => {
+  const input = useRef(null);
+  const [mime, wrong] = FILE_TYPES[type];
+  const choose = (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(`.${type}`)) { toast.error(wrong); return; }
+    if (file.size > maxMb * 1048576) { toast.error(`حجم الملف أكبر من ${maxMb} ميغابايت`); return; }
+    onPick(file);
+  };
+  return <>{children(() => input.current.click())}<input ref={input} type="file" accept={`.${type},${mime}`} onChange={choose} className="hidden" data-testid={testId} /></>;
 };
 
 export const nativeSelect = 'h-11 rounded-xl border border-border bg-card text-foreground px-3 text-base font-bold';

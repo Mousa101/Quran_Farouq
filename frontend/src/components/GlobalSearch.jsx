@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { normAr as norm } from '../lib/arabicText';
 import { NAV_ITEMS } from '../lib/navItems';
-import { canOpenRoute } from '../lib/permissions';
+import { can, canOpenRoute, OWNER } from '../lib/permissions';
 import { Search, GraduationCap, UsersRound, LayoutGrid, X } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -13,17 +14,14 @@ const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const EXTRA_FEATURES = [
   { to: '/fees', label: 'الرسوم المالية', keywords: 'رسوم دفع مالية اشتراك مستحقات' },
   { to: '/statistics', label: 'إحصائيات الطلاب', keywords: 'احصائيات تقارير جدول' },
-  { to: '/tracking-settings', label: 'إعدادات ورق المتابعة', keywords: 'ورقة متابعة بنود' },
+  { to: '/tracking-settings', label: 'إعدادات ورق المتابعة', keywords: 'ورقة متابعة بنود نقاط التميز وقت التسليم' },
+  { to: '/schedule', label: 'حصص الجدول وأيام الدوام', keywords: 'جدول حصة حصص دوام عطلة' },
   { to: '/points-manager', label: 'إدارة النقاط', keywords: 'نقاط تصفير خصم تجميد' },
   { to: '/admin-rankings', label: 'ترتيب الطلاب', keywords: 'ترتيب أوائل' },
   { to: '/admin-analytics', label: 'التحليلات', keywords: 'تحليل رسوم بيانية' },
-  { to: '/dashboard', label: 'الفصول الدراسية', keywords: 'فصل دراسي حذف الفصل إغلاق الفصل' },
+  { to: '/dashboard?full=1&view=terms', label: 'الفصول الدراسية', keywords: 'فصل دراسي حذف الفصل إغلاق الفصل', perm: OWNER },
+  { to: '/dashboard?full=1&view=points', label: 'نظام النقاط', keywords: 'نقاط الحضور نقاط التسميع إعادة احتساب', perm: OWNER },
 ];
-
-// تطبيع عربي بسيط: يوحّد الهمزات والتاء المربوطة والألف المقصورة ويحذف التشكيل
-const norm = (s) => (s || '').toString().toLowerCase()
-  .replace(/[ً-ْـ]/g, '')
-  .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').trim();
 
 // شريط بحث عام للمدير: يصل مباشرة لمجموعة أو طالب أو خدمة/ميزة في الموقع.
 const GlobalSearch = ({ autoFocus = false }) => {
@@ -51,7 +49,7 @@ const GlobalSearch = ({ autoFocus = false }) => {
   const features = useMemo(() => {
     const seen = new Set();
     return [...(NAV_ITEMS.admin || []), ...EXTRA_FEATURES]
-      .filter((f) => canOpenRoute(user, f.to))
+      .filter((f) => canOpenRoute(user, f.to) && can(user, f.perm))
       .filter((f) => { const k = f.to + f.label; if (seen.has(k)) return false; seen.add(k); return true; });
   }, [user]);
 

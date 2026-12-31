@@ -537,11 +537,6 @@ const TrackingSettingsDesktop = () => {
   );
 };
 
-// صفحة المشرف لها شكل جوال؛ وصفحة المدير (ومعها نقاط التميز) بشكلها الحالي
-const TrackingSettings = () => {
-  const { user } = useAuth();
-  const isPhone = useIsPhone();
-  return isPhone && user?.role === 'sheikh' ? <TrackingSettingsPhone /> : <TrackingSettingsDesktop />;
-};
+const TrackingSettings = () => (useIsPhone() ? <TrackingSettingsPhone /> : <TrackingSettingsDesktop />);
 
 export default TrackingSettings;

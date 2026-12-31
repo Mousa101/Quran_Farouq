@@ -51,7 +51,7 @@ const RateBar = ({ label, value, color, isDark }) => {
 
 const AdminDashboard = () => {
   const { isDark } = useTheme();
-  const { user } = useAuth();
+  const { user, refreshUiSettings } = useAuth();
   const isOwner = can(user, OWNER); // المدير الرئيسي (مش مساعد)
   const [dashboardData, setDashboardData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -71,7 +71,7 @@ const AdminDashboard = () => {
   const [showWeekBreakdown, setShowWeekBreakdown] = useState(false);
   // التفاصيل والإدارة المتقدمة مطويّة افتراضيًا (الرئيسية للإجراءات السريعة فقط)
   const [showDetails, setShowDetailsState] = useState(() => {
-    if (window.location.hash === '#late-sheikhs') return true; // من تنبيه الشاشة الرئيسية في الجوال
+    if (new URLSearchParams(window.location.search).has('full')) return true; // من البحث: الفصول ونظام النقاط داخل التفاصيل
     try { return localStorage.getItem('adminDashDetails') === '1'; } catch { return false; }
   });
   const setShowDetails = (v) => {
@@ -150,6 +150,7 @@ const AdminDashboard = () => {
         tracking_sitting_max: parseInt(pointsForm.tracking_sitting_max),
       });
       setPointsConfig(res.data.config);
+      refreshUiSettings();
       toast.success(res.data.message);
       setPointsEditorOpen(false);
     } catch (error) {

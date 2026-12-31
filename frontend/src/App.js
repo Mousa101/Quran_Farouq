@@ -11,6 +11,7 @@ import ChatWidget from './components/ChatWidget';
 import MobileHeader from './components/mobile/MobileHeader';
 import MobileNav from './components/mobile/MobileNav';
 import AdminHome from './pages/mobile/AdminHome';
+import DashboardPhone from './components/mobile/DashboardPhone';
 import SheikhHome from './pages/mobile/SheikhHome';
 import StudentHome from './pages/mobile/StudentHome';
 import MorePage from './pages/mobile/MorePage';
@@ -91,7 +92,7 @@ import NativeFileSheet from './components/NativeFileSheet';
 import LessonBell from './components/LessonBell';
 import { hiddenPathsFor } from './lib/navItems';
 import { appReady } from './lib/nativeApp';
-import { phoneTitle, roleTabs } from './lib/phoneNav';
+import { dashboardTitle, phoneTitle, roleTabs } from './lib/phoneNav';
 import { ROLE_SLUGS, loginPathFor, registerPathFor, lastLoginPath } from './lib/authRoutes';
 import './App.css';
 
@@ -135,10 +136,11 @@ const DashboardRouter = () => {
   const isPhone = useIsPhone();
   const { search } = useLocation();
 
-  // الجوال: شاشة رئيسية مختصرة، واللوحة الكاملة من «المزيد» (?full=1)
+  // الجوال: شاشة رئيسية مختصرة، وما ليس فيها من اللوحة في «المزيد» (?full=1)
   const full = new URLSearchParams(search).has('full');
   if (isPhone && full && user?.role === 'student') return <Navigate to="/edit-profile" replace />; // للطالب صفحاته بدل اللوحة
-  const PhoneHome = isPhone && !full && PHONE_HOME[user?.role];
+  if (isPhone && full && user?.role === 'admin') return <DashboardPhone />;
+  const PhoneHome = isPhone && PHONE_HOME[user?.role];
   if (PhoneHome) return <PhoneHome />;
 
   switch (user?.role) {
@@ -165,8 +167,9 @@ const PhoneFrame = ({ children }) => {
   const { user } = useAuth();
   const { navItems } = useShell();
   const { pathname, search } = useLocation();
-  const isHome = pathname === '/dashboard' && !search;
-  const title = pathname === '/dashboard' && search ? { text: 'اللوحة التفصيلية' } : phoneTitle(pathname, navItems);
+  const boardTitle = pathname === '/dashboard' && user?.role === 'admin' && dashboardTitle(search);
+  const isHome = pathname === '/dashboard' && !boardTitle;
+  const title = boardTitle ? { text: boardTitle } : phoneTitle(pathname, navItems);
   const isTab = isHome || pathname === '/more' || pathname === '/chat' || roleTabs(user?.role, navItems).some((t) => t.to === pathname);
 
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);

@@ -17,7 +17,7 @@ import StudentLink from '../components/StudentLink';
 import { formatDate as fmtDate } from '../lib/utils';
 import MosqueIcon from '../components/icons/MosqueIcon';
 import WeeklyTrackingGrid from '../components/WeeklyTrackingGrid';
-import { emptyDaily, normalizeDaily, dailyTotals } from '../lib/trackingWeek';
+import { emptyDaily, normalizeDaily, dailyTotals, TRACKING_BASE_MAX } from '../lib/trackingWeek';
 import TrackingSheetsPhone from '../components/mobile/TrackingSheetsPhone';
 import { useIsPhone } from '../hooks/useIsPhone';
 
@@ -651,7 +651,7 @@ const TrackingSheetsDesktop = () => {
                   </div>
                   <div className="flex items-center gap-4">
                     <div className="text-left">
-                      <p className="text-emerald-400 font-bold">{sheet.points_earned || sheet.total_points || 0} / 70</p>
+                      <p className="text-emerald-400 font-bold">{sheet.points_earned || sheet.total_points || 0} / {TRACKING_BASE_MAX}</p>
                       <p className={`text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
                         نقطة أسبوعية
                       </p>
@@ -693,7 +693,7 @@ const TrackingSheetsDesktop = () => {
               <div className={`p-6 rounded-xl text-center ${isDark ? 'bg-emerald-500/10 border border-emerald-500/30' : 'bg-emerald-50 border border-emerald-200'}`}>
                 <p className={`text-lg ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>إجمالي النقاط الأسبوعية</p>
                 <p className="text-4xl font-bold text-emerald-400 my-2">
-                  {selectedSheet.points_earned || selectedSheet.total_points || 0} / 70
+                  {selectedSheet.points_earned || selectedSheet.total_points || 0} / {TRACKING_BASE_MAX}
                 </p>
                 <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>نقطة</p>
               </div>

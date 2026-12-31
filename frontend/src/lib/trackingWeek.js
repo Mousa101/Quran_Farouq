@@ -3,8 +3,17 @@ import { formatDate } from './utils';
 
 export const PRAYERS_MAX = 35;          // 5 صلوات × 7 أيام
 export const SITTING_DAYS_MAX = 7;      // الجلوس مع القرآن يُسجَّل بالأيام
-export const SITTING_POINTS_PER_DAY = 5; // 7 أيام = 35 نقطة
-export const TRACKING_BASE_MAX = PRAYERS_MAX + SITTING_DAYS_MAX * SITTING_POINTS_PER_DAY; // 70
+
+// نقاط الورقة كما ضبطها المدير في «نظام النقاط». تصل مع ‎/ui-settings‎ فتتغيّر هنا لكل الصفحات
+export let PRAYER_POINTS_MAX = PRAYERS_MAX; // كل صلاة نقطة، حتى هذا الحد في الأسبوع
+export let SITTING_POINTS_PER_DAY = 5;      // 7 أيام = 35 نقطة
+export let TRACKING_BASE_MAX = 70;
+export const setSheetPoints = ({ prayers_max, sitting_max }) => {
+  PRAYER_POINTS_MAX = prayers_max;
+  SITTING_POINTS_PER_DAY = sitting_max / SITTING_DAYS_MAX;
+  TRACKING_BASE_MAX = prayers_max + sitting_max;
+};
+export const sheetPoints = (prayers, sittingDays) => Math.min(prayers, PRAYER_POINTS_MAX) + Math.round(sittingDays * SITTING_POINTS_PER_DAY);
 
 // YYYY-MM-DD بالتوقيت المحلي (toISOString يحوّل إلى UTC فيتأخر يومًا بعد منتصف الليل في الأردن)
 export const toYmd = (d) =>
@@ -56,13 +65,13 @@ export const dateOfWeekDay = (weekStart, index) => {
   return d;
 };
 
-// عدد الصلوات + أيام الجلوس + النقاط (1 لكل صلاة، 5 لكل يوم جلوس ساعتين فأكثر)
+// عدد الصلوات + أيام الجلوس (ساعتين فأكثر) + النقاط
 export const dailyTotals = (daily) => {
   const rows = normalizeDaily(daily);
   const prayers = rows.reduce((s, r) => s + PRAYERS.filter((p) => r[p.key]).length, 0);
   const sittingDays = rows.filter((r) => (r.quran_minutes || 0) >= QURAN_SITTING_MIN_MINUTES).length;
   const quranMinutes = rows.reduce((s, r) => s + (r.quran_minutes || 0), 0);
-  return { prayers, sittingDays, quranMinutes, points: prayers + sittingDays * SITTING_POINTS_PER_DAY };
+  return { prayers, sittingDays, quranMinutes, points: sheetPoints(prayers, sittingDays) };
 };
 
 // 150 → «2:30»

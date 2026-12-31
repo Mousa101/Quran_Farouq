@@ -14,11 +14,11 @@ import StudentLink from '../components/StudentLink';
 import ParticipantOrigin, { originText } from '../components/ParticipantOrigin';
 import { SCHOOL_GRADES } from '../lib/constants';
 import { formatDate } from '../lib/utils';
+import { MUFASSAL_LEVELS, TAJWEED_LEVELS } from '../lib/supervision';
+import { useIsPhone } from '../hooks/useIsPhone';
+import RecordsPhone from '../components/mobile/RecordsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-
-export const TAJWEED_LEVELS = ['تلاوة عامة', 'تمهيدية', 'متوسطة', 'متقدمة', 'إجازة', 'اتقان', 'سند غيبي', 'روايات أخرى'];
-export const MUFASSAL_LEVELS = ['5 أجزاء', '10 أجزاء', '15 جزءًا', '20 جزءًا', '25 جزءًا', '30 جزءًا'];
 
 const KINDS = {
   young_hafiz: { label: 'ملف الحافظ الصغير', icon: Star, tone: 'bg-cyan-500/20 text-cyan-400' },
@@ -45,7 +45,7 @@ const statusValue = (v) => (v === true ? 'passed' : v === false ? 'failed' : '')
 const statusFromValue = (v) => (v === 'passed' ? true : v === 'failed' ? false : null);
 
 // سجلات الإشراف الفني لنوع واحد: الحافظ الصغير (مع قائمة المؤهَّلين) أو التلاوة والتجويد (حسب المستوى)
-const SupervisionFile = ({ kind }) => {
+const SupervisionFileDesktop = ({ kind }) => {
   const { isDark } = useTheme();
   const meta = KINDS[kind];
   const [level, setLevel] = useState(null);          // التجويد: المستوى المفتوح
@@ -145,6 +145,7 @@ const SupervisionFile = ({ kind }) => {
   };
 
   const remove = async (r) => {
+    if (!window.confirm(`حذف سجل «${r.full_name}»؟ لا يمكن التراجع عن الحذف.`)) return;
     try {
       await axios.delete(`${API}/supervision/records/${r.id}`);
       toast.success('تم حذف السجل');
@@ -486,7 +487,7 @@ const SupervisionFile = ({ kind }) => {
             <div className="grid grid-cols-2 gap-3 mt-2">
               <div className="col-span-2">
                 <Label className={muted}>الاسم الرباعي *</Label>
-                <Input value={dialog.full_name} onChange={(e) => setDialog({ ...dialog, full_name: e.target.value })} className={field} />
+                <Input value={dialog.full_name} onChange={(e) => setDialog({ ...dialog, full_name: e.target.value, student_id: null })} className={field} />
                 <p className="text-xs text-slate-500 mt-1">يُربط تلقائيًا بحساب الطالب إذا تطابق الاسم، ويمكن تسجيل أشخاص من خارج المركز.</p>
               </div>
               {isTajweed ? (
@@ -647,5 +648,7 @@ const SupervisionFile = ({ kind }) => {
     </div>
   );
 };
+
+const SupervisionFile = ({ kind }) => (useIsPhone() ? <RecordsPhone key={kind} kind={kind} /> : <SupervisionFileDesktop kind={kind} />);
 
 export default SupervisionFile;

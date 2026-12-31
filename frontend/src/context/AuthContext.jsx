@@ -3,6 +3,7 @@ import axios from 'axios';
 import { ROLE_SLUGS, rememberLoginRole } from '../lib/authRoutes';
 import { DRAFT_PREFIX } from '../lib/constants';
 import { isNativeApp } from '../lib/nativeApp';
+import { setSheetPoints } from '../lib/trackingWeek';
 
 const AuthContext = createContext(null);
 
@@ -118,6 +119,7 @@ export const AuthProvider = ({ children }) => {
   const refreshUiSettings = async () => {
     try {
       const res = await axios.get(`${API}/ui-settings`);
+      if (res.data.sheet_points) setSheetPoints(res.data.sheet_points);
       setUiSettings(res.data);
     } catch (e) { /* تبقى آخر إعدادات معروفة */ }
   };

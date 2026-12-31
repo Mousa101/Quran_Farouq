@@ -2,7 +2,7 @@ import {
   Award, BookOpen, BookText, ClipboardList, DollarSign, FileText, Megaphone, MessageSquare,
   PhoneCall, Star, UserCheck, UserCog, UserPlus, ClipboardCheck, LayoutDashboard,
 } from 'lucide-react';
-import { canOpenRoute } from './permissions';
+import { can, canOpenRoute } from './permissions';
 import { hiddenPathsFor } from './navItems';
 
 // تنقّل الجوال: الشريط السفلي، وزر «+» للإجراءات السريعة، وأقسام صفحة «المزيد».
@@ -110,10 +110,17 @@ const STUDENT_SECTIONS = [
 ];
 
 // روابط لا تظهر في القائمة الجانبية لكنها تلزم الجوال
+// اللوحة التفصيلية وصفحاتها الداخلية (‎/dashboard?full=1&view=‎). غيرها هو الشاشة الرئيسية
+const BOARD_VIEWS = { sheets: 'أوراق المتابعة', terms: 'الفصول الدراسية', points: 'نظام النقاط' };
+export const dashboardTitle = (search) => {
+  const params = new URLSearchParams(search);
+  return params.has('full') ? BOARD_VIEWS[params.get('view')] || 'اللوحة التفصيلية' : null;
+};
+
 const extraItems = (user) => {
   if (user?.role !== 'admin') return [];
   return [
-    { to: '/dashboard?full=1', icon: LayoutDashboard, label: 'اللوحة التفصيلية' },
+    ...(can(user, 'sheikhs') || can(user, 'statistics') ? [{ to: '/dashboard?full=1', icon: LayoutDashboard, label: dashboardTitle('?full=1') }] : []),
     { to: '/initial-assessment', icon: ClipboardList, label: 'تقييم الطلاب' },
   ].filter((i) => canOpenRoute(user, i.to));
 };
@@ -153,6 +160,10 @@ const TITLES = {
   '/bulk-operations': 'عمليات جماعية',
   '/admin-rankings': 'ترتيب الطلاب',
   '/admin-analytics': 'التحليلات',
+  '/technical-supervision/young-hafiz': 'الحافظ الصغير',
+  '/technical-supervision/tajweed': 'التلاوة والتجويد',
+  '/technical-supervision/mufassal': 'المفصّل الإداري',
+  '/annual-competition': 'المسابقة السنوية',
 };
 const DETAIL_TITLES = { student: 'صفحة الطالب', 'student-record': 'سجل الطالب' };
 

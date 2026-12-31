@@ -16,6 +16,7 @@ const GROUPS = {
     points_freeze: ['تجميد نقاط'],
     points_reset: ['تصفير نقاط', 'gone'],
     recompute_points: ['إعادة احتساب نقاط'],
+    points_config: ['تعديل نظام النقاط'],
     generate_fees: ['توليد رسوم'],
   },
   'الحسابات': {

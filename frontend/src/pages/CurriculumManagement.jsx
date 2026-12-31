@@ -137,7 +137,7 @@ const CurriculumManagementDesktop = () => {
         fetchCurriculumDetails(curriculumId);
       }
     } catch (error) {
-      toast.error('فشل في رفع الملف');
+      toast.error(error.response?.data?.detail || 'فشل في رفع الملف');
     }
   };
 
@@ -271,7 +271,7 @@ const CurriculumManagementDesktop = () => {
                     </p>
                     <div className="flex items-center justify-between">
                       <span className={`text-xs px-2 py-1 rounded-full ${curr.type === 'pdf' ? 'bg-red-500/20 text-red-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
-                        {curr.type === 'pdf' ? 'ملف PDF' : `${curr.entries_count || 0} خطة`}
+                        {[curr.pdf_filename && 'ملف PDF', (curr.entries_count > 0 || !curr.pdf_filename) && `${curr.entries_count || 0} خطة`].filter(Boolean).join(' · ')}
                       </span>
                       <Button
                         variant="ghost"
@@ -314,7 +314,7 @@ const CurriculumManagementDesktop = () => {
                   <CardTitle className={isDark ? 'text-white' : 'text-slate-900'}>{selectedCurriculum.name}</CardTitle>
                   <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>{selectedCurriculum.description}</p>
                 </div>
-                {isAdmin && selectedCurriculum.type !== 'pdf' && (
+                {isAdmin && (
                   <Dialog open={entryDialogOpen} onOpenChange={(open) => { setEntryDialogOpen(open); if (!open) setEditingEntry(null); }}>
                     <DialogTrigger asChild>
                       <Button className="bg-emerald-600 hover:bg-emerald-700">
@@ -392,8 +392,8 @@ const CurriculumManagementDesktop = () => {
                   </Dialog>
                 )}
               </CardHeader>
-              <CardContent>
-                {selectedCurriculum.type === 'pdf' && selectedCurriculum.pdf_url ? (
+              <CardContent className="space-y-6">
+                {selectedCurriculum.pdf_url && (
                   <div className="space-y-4">
                     <div className="flex items-center gap-4">
                       <FileText className="w-8 h-8 text-red-400" />
@@ -415,7 +415,8 @@ const CurriculumManagementDesktop = () => {
                       title="PDF Viewer"
                     />
                   </div>
-                ) : (
+                )}
+                {(!selectedCurriculum.pdf_url || selectedCurriculum.entries?.length > 0) && (
                   <div className="space-y-4">
                     {selectedCurriculum.entries?.length === 0 ? (
                       <p className={`text-center py-8 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>لا توجد خطط بعد</p>
@@ -496,9 +497,8 @@ const CurriculumManagementDesktop = () => {
 };
 
 const CurriculumManagement = () => {
-  const { user } = useAuth();
   const isPhone = useIsPhone();
-  return isPhone && user?.role === 'sheikh' ? <CurriculumPhone /> : <CurriculumManagementDesktop />;
+  return isPhone ? <CurriculumPhone /> : <CurriculumManagementDesktop />;
 };
 
 export default CurriculumManagement;

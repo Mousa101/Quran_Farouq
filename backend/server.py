@@ -1663,6 +1663,7 @@ ATTENDANCE_POINTS = 10          # نقاط كل يوم حضور
 RECITATION_PASS_POINTS = 20     # نقاط كل تسميع ناجح (اجتاز الحد الأدنى)
 TRACKING_PRAYERS_MAX = 35       # الحد الأقصى لنقاط الصلوات في ورقة المتابعة
 TRACKING_SITTING_MAX = 35       # الحد الأقصى لنقاط الجلوس مع القرآن
+PRAYERS_IN_WEEK = 35            # عدد الصلوات في الأسبوع (5 × 7)، غير الحد الأقصى لنقاطها
 SITTING_DAYS_MAX = 7            # الجلوس مع القرآن يُسجَّل بالأيام (0-7)، وكل يوم = TRACKING_SITTING_MAX / 7 نقطة
 TRACKING_BASE_MAX = TRACKING_PRAYERS_MAX + TRACKING_SITTING_MAX  # 70 - الأساس الأسبوعي لورقة المتابعة
 WEEKLY_TRACKING_MAX = TRACKING_BASE_MAX  # الإجمالي الأسبوعي الأساسي لورقة المتابعة (قبل بنود المشرف المخصصة)
@@ -1738,7 +1739,7 @@ def apply_daily(data: dict, daily) -> dict:
     if rows is None:
         return data
     data["daily"] = rows
-    data["prayers_count"] = min(sum(r[k] for r in rows for k in PRAYER_KEYS), TRACKING_PRAYERS_MAX)
+    data["prayers_count"] = sum(r[k] for r in rows for k in PRAYER_KEYS)
     data["quran_sitting_days"] = sum(1 for r in rows if r["quran_minutes"] >= QURAN_SITTING_MIN_MINUTES)
     return data
 
@@ -1920,6 +1921,13 @@ async def update_points_config(data: PointsConfigUpdate, current_user: dict = De
     for k, v in cfg.items():
         if v < 0:
             raise HTTPException(status_code=400, detail="القيم يجب أن تكون صفرًا أو أكثر")
+        if v > 1000:
+            raise HTTPException(status_code=400, detail="أعلى قيمة 1000 نقطة")
+    # كل صلاة نقطة، فلا تزيد نقاطها عن عددها. ولكل يوم جلوس النقاط نفسها بلا كسور
+    if cfg.get("tracking_prayers_max", 0) > PRAYERS_IN_WEEK:
+        raise HTTPException(status_code=400, detail=f"نقاط الصلوات حتى {PRAYERS_IN_WEEK} في الأسبوع: نقطة لكل صلاة")
+    if cfg.get("tracking_sitting_max", 0) % SITTING_DAYS_MAX:
+        raise HTTPException(status_code=400, detail="نقاط الجلوس مع القرآن في الأسبوع يجب أن تُقسم على 7 أيام، مثل 35 أو 42")
     apply_points_config(cfg)
     # القيم الفعّالة الكاملة بعد التطبيق
     effective = {
@@ -1929,6 +1937,8 @@ async def update_points_config(data: PointsConfigUpdate, current_user: dict = De
         "tracking_sitting_max": TRACKING_SITTING_MAX,
     }
     await db.settings.update_one({"key": "points_config"}, {"$set": {"value": effective}}, upsert=True)
+    await log_admin_action(current_user, "points_config", "system", None, None,
+                           f"الحضور {ATTENDANCE_POINTS}، التسميع {RECITATION_PASS_POINTS}، الصلوات حتى {TRACKING_PRAYERS_MAX}، الجلوس حتى {TRACKING_SITTING_MAX}")
     return {"message": "تم تحديث نظام النقاط", "config": {**effective,
             "tracking_base_max": TRACKING_BASE_MAX, "weekly_tracking_max": WEEKLY_TRACKING_MAX}}
 
@@ -2309,7 +2319,8 @@ LATE_ATTENDANCE_DEFAULT_DAYS = 2
 @api_router.get("/reports/late-sheikhs")
 async def late_sheikhs_report(days: int = LATE_ATTENDANCE_DEFAULT_DAYS,
                               current_user: dict = Depends(get_current_user)):
-    """المشرفون اللي ما سجّلوا حضور لطلابهم من (days) يوم أو أكثر (المدير فقط)."""
+    """المجموعات التي لم يُسجَّل حضورها منذ (days) يوم أو أكثر (المدير فقط).
+    العطل والأيام التي ليست من أيام الدوام في الجدول لا تُحسب تأخرًا."""
     ensure_role(current_user, "admin", "فقط المدير يمكنه عرض هذا التقرير")
     days = max(1, min(365, days))
 
@@ -2343,7 +2354,22 @@ async def late_sheikhs_report(days: int = LATE_ATTENDANCE_DEFAULT_DAYS,
     sheikh_names = {sh["id"]: sh["name"] for sh in sheikhs}
     assistants = await db.users.find({"role": "student", "is_group_assistant": True},
                                      {"_id": 0, "name": 1, "group_id": 1}).to_list(2000)
-    today = datetime.now(timezone.utc).date()
+    today = datetime.strptime(_jordan_today(), "%Y-%m-%d").date()
+    lesson_days = await get_active_lesson_days()
+    holidays = await db.holidays.find({}, {"_id": 0}).to_list(None)
+
+    def _missed_days(last, group_id) -> int:
+        """أيام الدوام التي مرّت بعد آخر تسجيل وقبل اليوم، بلا العطل."""
+        missed = 0
+        day = last + timedelta(days=1)
+        while day < today and missed < days:
+            d = day.isoformat()
+            if ((not lesson_days or ARABIC_WEEKDAYS[day.weekday()] in lesson_days)
+                    and not _holiday_of([h for h in holidays if h["date_from"] <= d <= h["date_to"]], group_id)):
+                missed += 1
+            day += timedelta(days=1)
+        return missed
+
     rows = []
     for g in groups:
         ids = [i for i in group_all_sheikhs.get(g["id"], []) if i in sheikh_names]
@@ -2354,10 +2380,11 @@ async def late_sheikhs_report(days: int = LATE_ATTENDANCE_DEFAULT_DAYS,
         days_since = None
         if last_date:
             try:
-                days_since = (today - datetime.strptime(str(last_date)[:10], "%Y-%m-%d").date()).days
+                last_day = datetime.strptime(str(last_date)[:10], "%Y-%m-%d").date()
+                days_since = (today - last_day).days
             except (ValueError, TypeError):
                 last_date, days_since = None, None
-        if days_since is not None and days_since < days:
+        if days_since is not None and (days_since < days or _missed_days(last_day, g["id"]) < days - 1):
             continue
         names = [sheikh_names[ids[0]]] + [f"{sheikh_names[i]} (مساعد)" for i in ids[1:]]
         names += [f"{a.get('name')} (طالب مساعد)" for a in assistants if a.get("group_id") == g["id"]]
@@ -2387,7 +2414,8 @@ async def alert_late_sheikhs(data: LateSheikhAlertRequest,
     """إرسال تنبيه للمشرفين المتأخرين في تسجيل الحضور (المدير فقط)."""
     ensure_role(current_user, "admin", "فقط المدير يمكنه إرسال هذا التنبيه")
     sent = 0
-    for shid in data.sheikh_ids:
+    # مشرف لمجموعتين متأخرتين يصله تنبيه واحد
+    for shid in await db.users.distinct("id", {"id": {"$in": data.sheikh_ids}, "role": "sheikh"}):
         await create_notification_internal(
             shid,
             "تنبيه: تأخّر في تسجيل الحضور",
@@ -2395,6 +2423,8 @@ async def alert_late_sheikhs(data: LateSheikhAlertRequest,
             "warning",
         )
         sent += 1
+    if not sent:
+        raise HTTPException(status_code=404, detail="لا يوجد مشرف يصله التنبيه")
     await log_admin_action(current_user, "alert", "sheikh", None, None,
                            f"تنبيه تأخّر تسجيل الحضور لـ {sent} مشرف")
     return {"message": f"تم إرسال {sent} تنبيه", "count": sent}
@@ -3006,7 +3036,7 @@ def _summarize_last_sheet(sheets: list) -> Optional[dict]:
 def _sheet_prayers_sitting(sheet: dict) -> tuple:
     """عدد الصلوات وعدد أيام الجلوس مع القرآن من ورقة متابعة (مع الحدّ الأقصى)."""
     d = sheet.get("data") or {}
-    prayers = min(int(d.get("prayers_count") or 0), TRACKING_PRAYERS_MAX)
+    prayers = min(int(d.get("prayers_count") or 0), PRAYERS_IN_WEEK)
     sitting = sitting_days(d.get("quran_sitting_days"))
     return prayers, sitting
 
@@ -3864,11 +3894,20 @@ async def create_tracking_item(data: TrackingItemCreate, current_user: dict = De
     return item
 
 @api_router.get("/tracking-items")
-async def list_tracking_items(sheikh_id: Optional[str] = None, student_id: Optional[str] = None,
+async def list_tracking_items(sheikh_id: Optional[str] = None, student_id: Optional[str] = None, everyone: bool = False,
                               current_user: dict = Depends(get_current_user)):
     """بنود المتابعة — الكل يرى البنود العامة، بالإضافة إلى:
     المشرف بنوده، الطالب بنود مشرفه، المدير بنود المشرف المحدّد عبر sheikh_id
-    (وبدون sheikh_id يرى البنود العامة فقط). student_id للمشرف: بنود ورقة هذا الطالب."""
+    (وبدون sheikh_id يرى البنود العامة فقط). student_id للمشرف: بنود ورقة هذا الطالب.
+    everyone للمدير: بنود الجميع، العامة أولًا ثم بنود كل مشرف مع اسمه (sheikh_name، أو None إن حُذف حسابه)."""
+    if everyone and current_user["role"] == "admin":
+        items = await db.tracking_items.find({"active": {"$ne": False}}, {"_id": 0}).sort("created_at", 1).to_list(1000)
+        sheikhs = await db.users.find({"id": {"$in": [i["sheikh_id"] for i in items if i.get("sheikh_id")]}},
+                                      {"_id": 0, "id": 1, "name": 1}).to_list(None)
+        names = {s["id"]: s["name"] for s in sheikhs}
+        for i in items:
+            i["sheikh_name"] = names.get(i.get("sheikh_id"))
+        return sorted(items, key=lambda i: (not i.get("is_global"), i["sheikh_name"] or ""))
     if current_user["role"] == "sheikh" and student_id:
         await _ensure_own_student(current_user, student_id)
         return await _sheet_items(student_id, current_user["user_id"])
@@ -5832,7 +5871,8 @@ class UiSettingsUpdate(BaseModel):
 
 @api_router.get("/ui-settings")
 async def read_ui_settings(current_user: dict = Depends(get_current_user)):
-    return await get_ui_settings()
+    return {**await get_ui_settings(),
+            "sheet_points": {"prayers_max": TRACKING_PRAYERS_MAX, "sitting_max": TRACKING_SITTING_MAX}}
 
 
 @api_router.put("/admin/ui-settings")
@@ -8315,7 +8355,7 @@ async def get_curriculum(curriculum_id: str, file: bool = True, current_user: di
     entries = await db.curriculum_entries.find(
         {"curriculum_id": curriculum_id},
         {"_id": 0}
-    ).sort("order", 1).to_list(200)
+    ).sort([("date", 1), ("order", 1)]).to_list(200)  # بترتيب التواريخ، ولو أُضيف درس فائت لاحقًا
     
     curriculum["entries"] = entries
     curriculum["given"] = await _given_lessons({"curriculum_id": curriculum_id}, current_user)
@@ -8372,13 +8412,8 @@ async def update_curriculum(curriculum_id: str, data: CurriculumCreate, current_
     if not curriculum:
         raise HTTPException(status_code=404, detail="المنهج غير موجود")
     
-    update_data = {
-        "name": data.name,
-        "description": data.description,
-        "type": data.type,
-        "pdf_url": data.pdf_url,
-        "updated_at": datetime.now(timezone.utc).isoformat()
-    }
+    # ما لم يُرسل يبقى كما هو (الملف خصوصًا)
+    update_data = {**data.model_dump(exclude_unset=True), "updated_at": datetime.now(timezone.utc).isoformat()}
     
     await db.curriculum.update_one({"id": curriculum_id}, {"$set": update_data})
     return {"message": "تم تحديث المنهج بنجاح"}
@@ -8470,10 +8505,42 @@ async def delete_curriculum_entry(entry_id: str, current_user: dict = Depends(ge
 
 # ============== SCHEDULE MANAGEMENT (Admin) ==============
 
+WEEK_FROM_SATURDAY = ARABIC_WEEKDAYS[5:] + ARABIC_WEEKDAYS[:5]
+
+
+def _check_schedule(data: ScheduleCreate):
+    data.name = data.name.strip()
+    if not data.name:
+        raise HTTPException(status_code=400, detail="اكتب اسم الجدول")
+    try:
+        first, last = (datetime.strptime(d, "%Y-%m-%d") for d in (data.start_date, data.end_date))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="اختر تاريخ بداية الجدول ونهايته")
+    if last < first:
+        raise HTTPException(status_code=400, detail="تاريخ نهاية الجدول قبل بدايته")
+    data.lesson_days = [d for d in WEEK_FROM_SATURDAY if d in data.lesson_days]
+
+
+async def _check_slot(data: ScheduleSlotCreate):
+    data.subject = data.subject.strip()
+    if not data.subject:
+        raise HTTPException(status_code=400, detail="اكتب الدرس أو الموضوع")
+    if data.day not in ARABIC_WEEKDAYS:
+        raise HTTPException(status_code=400, detail="اختر يوم الحصة")
+    if not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", x) for x in (data.start_time, data.end_time)):
+        raise HTTPException(status_code=400, detail="اختر وقت بداية الحصة ونهايتها")
+    if data.end_time <= data.start_time:
+        raise HTTPException(status_code=400, detail="وقت نهاية الحصة يجب أن يكون بعد بدايتها")
+    data.group_id = data.group_id or None  # فارغ = كل المجموعات
+    if data.group_id and not await db.groups.find_one({"id": data.group_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="هذه المجموعة محذوفة. اختر غيرها")
+
+
 @api_router.post("/schedule")
 async def create_schedule(data: ScheduleCreate, current_user: dict = Depends(get_current_user)):
     """Create a new schedule (Admin only)"""
     ensure_role(current_user, "admin", "فقط المدير يمكنه إدارة الجداول")
+    _check_schedule(data)
     
     # #6 — الجدول مرتبط بالفصل النشط، ويحفظ أيام الدروس التي تحدّد أيام الدوام/التسميع
     active_term_id = await get_active_term_id()
@@ -8482,7 +8549,7 @@ async def create_schedule(data: ScheduleCreate, current_user: dict = Depends(get
         description=data.description,
         start_date=data.start_date,
         end_date=data.end_date,
-        lesson_days=data.lesson_days or [],
+        lesson_days=data.lesson_days,
         term_id=active_term_id,
         is_active=not await db.schedules.find_one({"is_active": True}),  # جدول واحد مفعّل: الجديد يُفعّله المدير حين يريد
         created_by=current_user["user_id"]
@@ -8684,6 +8751,7 @@ async def get_schedule(schedule_id: str, current_user: dict = Depends(get_curren
 async def update_schedule(schedule_id: str, data: ScheduleCreate, current_user: dict = Depends(get_current_user)):
     """Update schedule (Admin only)"""
     ensure_role(current_user, "admin", "فقط المدير يمكنه تعديل الجدول")
+    _check_schedule(data)
     
     schedule = await db.schedules.find_one({"id": schedule_id})
     if not schedule:
@@ -8694,7 +8762,7 @@ async def update_schedule(schedule_id: str, data: ScheduleCreate, current_user: 
         "description": data.description,
         "start_date": data.start_date,
         "end_date": data.end_date,
-        "lesson_days": data.lesson_days or [],  # #6 — أيام الدوام/التسميع
+        "lesson_days": data.lesson_days,  # #6 — أيام الدوام/التسميع
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
 
@@ -8706,17 +8774,11 @@ async def activate_schedule(schedule_id: str, current_user: dict = Depends(get_c
     """Set schedule as active (Admin only)"""
     ensure_role(current_user, "admin", "فقط المدير يمكنه تفعيل الجدول")
     
-    # Deactivate all schedules
-    await db.schedules.update_many({}, {"$set": {"is_active": False}})
-    
-    # Activate selected schedule
-    result = await db.schedules.update_one(
-        {"id": schedule_id},
-        {"$set": {"is_active": True}}
-    )
-    
-    if result.matched_count == 0:
+    # التأكد أولًا: كان جدول غير موجود يترك المركز بلا جدول مفعّل
+    if not await db.schedules.find_one({"id": schedule_id}, {"_id": 1}):
         raise HTTPException(status_code=404, detail="الجدول غير موجود")
+    await db.schedules.update_one({"id": schedule_id}, {"$set": {"is_active": True}})
+    await db.schedules.update_many({"id": {"$ne": schedule_id}}, {"$set": {"is_active": False}})
     
     return {"message": "تم تفعيل الجدول بنجاح"}
 
@@ -8810,6 +8872,7 @@ async def add_schedule_slot(schedule_id: str, data: ScheduleSlotCreate, current_
     schedule = await db.schedules.find_one({"id": schedule_id})
     if not schedule:
         raise HTTPException(status_code=404, detail="الجدول غير موجود")
+    await _check_slot(data)
     
     slot = ScheduleSlot(
         schedule_id=schedule_id,
@@ -8833,6 +8896,7 @@ async def add_schedule_slot(schedule_id: str, data: ScheduleSlotCreate, current_
 async def update_schedule_slot(slot_id: str, data: ScheduleSlotCreate, current_user: dict = Depends(get_current_user)):
     """Update schedule slot (Admin only)"""
     ensure_role(current_user, "admin", "فقط المدير يمكنه تعديل الحصص")
+    await _check_slot(data)
     
     result = await db.schedule_slots.update_one(
         {"id": slot_id},
@@ -10834,6 +10898,9 @@ async def toggle_exam_active(exam_id: str, current_user: dict = Depends(get_curr
     
     return {"message": f"تم {'تفعيل' if new_status else 'إلغاء تفعيل'} الاختبار", "is_active": new_status}
 
+CURRICULUM_PDF_MAX_BYTES = 10 * 1024 * 1024
+
+
 @api_router.post("/curriculum/{curriculum_id}/upload-pdf")
 async def upload_curriculum_pdf(curriculum_id: str, file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
     """Upload PDF file for curriculum (Admin only)"""
@@ -10845,11 +10912,13 @@ async def upload_curriculum_pdf(curriculum_id: str, file: UploadFile = File(...)
         raise HTTPException(status_code=404, detail="المنهج غير موجود")
     
     # Validate file type
-    if not file.filename.endswith('.pdf'):
+    if not file.filename.lower().endswith('.pdf'):
         raise HTTPException(status_code=400, detail="يجب أن يكون الملف بصيغة PDF")
     
-    # Read and encode file
-    content = await file.read()
+    # Read and encode file (أكبر مستند تقبله القاعدة 16 ميغابايت، والملف يكبر الثلث عند ترميزه)
+    content = await file.read(CURRICULUM_PDF_MAX_BYTES + 1)
+    if len(content) > CURRICULUM_PDF_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="حجم الملف أكبر من 10 ميغابايت")
     encoded = base64.b64encode(content).decode('utf-8')
     
     # Update curriculum with PDF data
@@ -12754,6 +12823,8 @@ async def _supervision_doc(data: SupervisionRecord, students_by_name: Optional[d
         raise HTTPException(status_code=400, detail="الاسم مطلوب")
     if data.score is not None and not (0 <= data.score <= 100):
         raise HTTPException(status_code=400, detail=f"العلامة يجب أن تكون بين 0 و100 ({name})")
+    if data.juz_count is not None and not (0 <= data.juz_count <= 30):
+        raise HTTPException(status_code=400, detail=f"عدد الأجزاء يجب أن يكون بين 0 و30 ({name})")
     student_id = data.student_id or (students_by_name if students_by_name is not None
                                      else await _students_by_norm_name()).get(_norm_ar_name(name))
     source, group_id = await _participant_source(data.source, data.group_id, student_id)
@@ -14656,8 +14727,8 @@ async def _group_report_data(group_id: str, date_from: str, date_to: str, curren
         rows.append({
             "student_id": s["id"], "name": s.get("name") or "",
             "sheets": len(shs), "sheets_expected": expected,
-            "prayers": prayers, "prayers_max": expected * TRACKING_PRAYERS_MAX,
-            "prayers_pct": pct(prayers, expected * TRACKING_PRAYERS_MAX),
+            "prayers": prayers, "prayers_max": expected * PRAYERS_IN_WEEK,
+            "prayers_pct": pct(prayers, expected * PRAYERS_IN_WEEK),
             "sitting_days": sitting, "sitting_max": expected * SITTING_DAYS_MAX,
             "sitting_pct": pct(sitting, expected * SITTING_DAYS_MAX),
             "present": present, "absent": absent, "excused": excused,

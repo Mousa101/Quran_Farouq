@@ -3,7 +3,7 @@ import { Check, CheckCheck } from 'lucide-react';
 import { countAr } from '../../lib/arabicCount';
 import { jordanToday } from '../../lib/day';
 import {
-  dateOfWeekDay, normalizeDaily, PRAYERS, PRAYERS_MAX,
+  dateOfWeekDay, normalizeDaily, PRAYER_POINTS_MAX, PRAYERS, PRAYERS_MAX,
   QURAN_SITTING_MIN_MINUTES, SITTING_DAYS_MAX, SITTING_POINTS_PER_DAY, TRACKING_BASE_MAX, WEEK_DAYS, weekEndOf,
 } from '../../lib/trackingWeek';
 import { digits, FormCard, FormRow, OpenRow, Stepper } from './FormParts';
@@ -60,7 +60,7 @@ const SittingField = ({ minutes, onChange }) => {
       <div className="flex items-center justify-between gap-3">
         <span>
           <span className="block font-medium text-foreground">الجلوس مع القرآن</span>
-          <span className={`block text-xs ${minutes >= QURAN_SITTING_MIN_MINUTES ? 'text-brand font-bold' : 'text-muted-foreground'}`}>ساعتان فأكثر = {SITTING_POINTS_PER_DAY} نقاط</span>
+          <span className={`block text-xs ${minutes >= QURAN_SITTING_MIN_MINUTES ? 'text-brand font-bold' : 'text-muted-foreground'}`}>ساعتان فأكثر = {pointsText(SITTING_POINTS_PER_DAY)}</span>
         </span>
         <span dir="ltr" className="flex items-center gap-1 shrink-0">
           <input type="text" inputMode="numeric" aria-label="الساعات" placeholder="0" value={h || ''} data-testid="sitting-hours" onFocus={(e) => e.target.select()}
@@ -141,8 +141,8 @@ export const PointsGuide = ({ items }) => {
     <FormCard>
       <OpenRow label="كيف تُحسب النقاط؟" empty={`المجموع ${maxPoints(items)}`} open={open} onToggle={() => setOpen(!open)} testId="tracking-guide">
         <ul className="px-4 pb-4 space-y-1.5 text-sm text-muted-foreground">
-          <li>كل صلاة نقطة، وفي الأسبوع {PRAYERS_MAX} صلاة.</li>
-          <li>كل يوم فيه جلوس مع القرآن ساعتين فأكثر {SITTING_POINTS_PER_DAY} نقاط، أي {SITTING_DAYS_MAX * SITTING_POINTS_PER_DAY} في الأسبوع.</li>
+          <li>كل صلاة نقطة، وفي الأسبوع {PRAYERS_MAX} صلاة{PRAYER_POINTS_MAX < PRAYERS_MAX && `، وأعلى نقاطها ${PRAYER_POINTS_MAX}`}.</li>
+          <li>كل يوم فيه جلوس مع القرآن ساعتين فأكثر {pointsText(SITTING_POINTS_PER_DAY)}، أي {SITTING_DAYS_MAX * SITTING_POINTS_PER_DAY} في الأسبوع.</li>
           {items.map((it) => <li key={it.id}>{it.name}: حتى {it.max_points}.</li>)}
         </ul>
       </OpenRow>

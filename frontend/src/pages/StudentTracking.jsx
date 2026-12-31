@@ -15,7 +15,7 @@ import {
 import { toast } from 'sonner';
 import WeeklyTrackingGrid from '../components/WeeklyTrackingGrid';
 import {
-  getCurrentWeekStart, weekRangeLabel, TRACKING_BASE_MAX, SITTING_DAYS_MAX,
+  getCurrentWeekStart, weekRangeLabel, TRACKING_BASE_MAX, SITTING_DAYS_MAX, PRAYER_POINTS_MAX, SITTING_POINTS_PER_DAY,
   emptyDaily, normalizeDaily, dailyTotals,
 } from '../lib/trackingWeek';
 import { useIsPhone } from '../hooks/useIsPhone';
@@ -253,13 +253,13 @@ const StudentTrackingDesktop = () => {
             <div className={`p-2 rounded-lg text-center ${isDark ? 'bg-emerald-500/10' : 'bg-emerald-50'}`}>
               <div className="text-lg">🕌</div>
               <p className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>الصلوات</p>
-              <p className="text-sm font-bold text-emerald-400">35</p>
+              <p className="text-sm font-bold text-emerald-400">{PRAYER_POINTS_MAX}</p>
               <p className={`text-[10px] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>كل صلاة = نقطة</p>
             </div>
             <div className={`p-2 rounded-lg text-center ${isDark ? 'bg-blue-500/10' : 'bg-blue-50'}`}>
               <div className="text-lg">📖</div>
               <p className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>الجلوس مع القرآن</p>
-              <p className="text-sm font-bold text-blue-400">35</p>
+              <p className="text-sm font-bold text-blue-400">{SITTING_DAYS_MAX * SITTING_POINTS_PER_DAY}</p>
               <p className={`text-[10px] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>ساعتان فأكثر يوميًا = 5</p>
             </div>
             {customItems.map((it) => (

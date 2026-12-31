@@ -15,10 +15,11 @@ import {
 import StudentLink from '../components/StudentLink';
 import ParticipantOrigin, { originText } from '../components/ParticipantOrigin';
 import { formatDate as fmtDate } from '../lib/utils';
+import { useIsPhone } from '../hooks/useIsPhone';
+import { ANNUAL_LEVELS, annualChoice } from '../lib/supervision';
+import RecordsPhone from '../components/mobile/RecordsPhone';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
-
-const LEVEL_SUGGESTIONS = ['جزء واحد', '3 أجزاء', '5 أجزاء', '10 أجزاء', '15 جزءًا', '20 جزءًا', '25 جزءًا', 'القرآن كاملًا'];
 
 const STATUS_FILTERS = [
   { id: '', label: 'الكل' },
@@ -30,7 +31,7 @@ const STATUS_FILTERS = [
 const emptyRow = { student_name: '', level: '', score: '', passed: 'auto', notes: '', phone: '', residence: '', national_id: '', competition_date: '', source: '', group_id: '' };
 
 // ملف المسابقة السنوية: السنوات ← كشف كل سنة (الاسم، المستوى، العلامة، النتيجة) مع تصفية واستيراد وتصدير
-const AnnualCompetition = () => {
+const AnnualCompetitionDesktop = () => {
   const { isDark } = useTheme();
   const [years, setYears] = useState([]);
   const [year, setYear] = useState(null);
@@ -137,6 +138,7 @@ const AnnualCompetition = () => {
   };
 
   const deleteRow = async (row) => {
+    if (!window.confirm(`حذف «${row.student_name}» من كشف ${year}؟ لا يمكن التراجع عن الحذف.`)) return;
     try {
       await axios.delete(`${API}/annual-competition/${row.id}`);
       toast.success('تم حذف السجل');
@@ -346,7 +348,7 @@ const AnnualCompetition = () => {
                           <Button size="sm" variant="ghost" className="text-blue-400" title="تعديل"
                             onClick={() => setRowDialog({
                               id: r.id, student_name: r.student_name, level: r.level || '', score: r.score ?? '',
-                              passed: r.passed === true ? 'passed' : r.passed === false ? 'failed' : 'auto', notes: r.notes || '',
+                              passed: annualChoice(r.passed, r.score, data.pass_mark) || 'auto', notes: r.notes || '',
                               phone: r.phone || '', residence: r.residence || '', national_id: r.national_id || '',
                               competition_date: r.competition_date || '', source: r.source || '', group_id: r.group_id || '',
                             })}>
@@ -405,7 +407,7 @@ const AnnualCompetition = () => {
               <div>
                 <Label className={muted}>المستوى</Label>
                 <Input list="annual-levels" value={rowDialog.level} onChange={(e) => setRowDialog({ ...rowDialog, level: e.target.value })} className={field} placeholder="مثال: 5 أجزاء" />
-                <datalist id="annual-levels">{LEVEL_SUGGESTIONS.map((l) => <option key={l} value={l} />)}</datalist>
+                <datalist id="annual-levels">{ANNUAL_LEVELS.map((l) => <option key={l} value={l} />)}</datalist>
               </div>
               <div>
                 <Label className={muted}>العلامة (من 100)</Label>
@@ -488,5 +490,7 @@ const AnnualCompetition = () => {
     </div>
   );
 };
+
+const AnnualCompetition = () => (useIsPhone() ? <RecordsPhone kind="annual" /> : <AnnualCompetitionDesktop />);
 
 export default AnnualCompetition;

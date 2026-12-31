@@ -32,7 +32,7 @@ const AdminHome = () => {
 
       <AlertList items={[
         s.pending_students > 0 && can(user, 'students') && { to: '/pending-students', icon: UserPlus, tone: 'amber', text: `${countAr(s.pending_students, ['طلب تسجيل واحد', 'طلبا تسجيل', 'طلبات تسجيل', 'طلب تسجيل'])} بانتظار الموافقة` },
-        late?.count > 0 && { to: '/dashboard?full=1#late-sheikhs', icon: AlertTriangle, tone: 'pink', text: `${countAr(late.count, ['مجموعة واحدة', 'مجموعتان', 'مجموعات', 'مجموعة'])} بلا حضور مسجّل منذ أيام` },
+        late?.count > 0 && { to: '/dashboard?full=1', icon: AlertTriangle, tone: 'pink', text: `${countAr(late.count, ['مجموعة واحدة', 'مجموعتان', 'مجموعات', 'مجموعة'])} بلا حضور مسجّل منذ أيام` },
         today?.totals?.needs_assessment > 0 && can(user, 'students') && { to: '/initial-assessment', icon: ClipboardList, tone: 'blue', text: `${countAr(today.totals.needs_assessment, ['طالب واحد', 'طالبان', 'طلاب', 'طالبًا'])} بحاجة إلى تقييم` },
         tasks?.open > 0 && { to: '/tasks', icon: ClipboardCheck, tone: 'cyan', text: `${countAr(tasks.open, ['مهمة واحدة مفتوحة', 'مهمتان مفتوحتان', 'مهام مفتوحة', 'مهمة مفتوحة'])}${tasks.overdue > 0 ? ` (متأخرة: ${tasks.overdue})` : ''}` },
         tasks?.next_meeting && { to: '/meetings', icon: CalendarDays, tone: 'emerald', text: `${tasks.next_meeting.title}: ${formatDate(tasks.next_meeting.date, { short: true })}` },

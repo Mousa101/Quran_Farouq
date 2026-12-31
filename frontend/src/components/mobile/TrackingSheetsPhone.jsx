@@ -1,58 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
-import { format, parseISO } from 'date-fns';
-import { CalendarDays, Camera, ChevronLeft, ChevronRight, FileText, ImageIcon, Loader2, Settings, User } from 'lucide-react';
+import { CalendarDays, Camera, ChevronLeft, FileText, ImageIcon, Loader2, Settings, User } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import { useKeyboardOpen } from '../../hooks/useKeyboardOpen';
 import { useKept, useOpenItem, usePageData, useSave } from '../../hooks/usePhonePage';
 import { readImageFile } from '../../lib/avatar';
 import { hiddenPathsFor } from '../../lib/navItems';
-import { dailyTotals, dateOfWeekDay, getCurrentWeekStart, PRAYERS_MAX, SITTING_DAYS_MAX, SITTING_POINTS_PER_DAY, weekEndOf } from '../../lib/trackingWeek';
+import { dailyTotals, PRAYERS_MAX, sheetPoints, SITTING_DAYS_MAX } from '../../lib/trackingWeek';
 import { FormCard, FormRow, NoteField, Stepper } from './FormParts';
 import { card, HeroSkeleton, LoadFailed, Section } from './HomeParts';
 import { Empty, Loading, Pick, SearchBox, secondary, Tiles } from './ListParts';
 import { AMBER, MainButton, SideButton } from './PhoneSheet';
 import {
-  countsText, customPoints, DaysEditor, fromSheet, fullWeekText, hasCountsOnly, isCounted, ItemsCard, maxPoints, PointsGuide, pointsText, SheetHero, todayIndex, weekText,
+  countsText, customPoints, DaysEditor, fromSheet, fullWeekText, hasCountsOnly, isCounted, ItemsCard, maxPoints, PointsGuide, pointsText, SheetHero,
 } from './TrackingParts';
+import WeekBar, { firstWeek, saturdayOf, squareButton } from './WeekBar';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 const get = (path) => axios.get(`${API}${path}`).then((r) => r.data || []);
 const IMAGE_SIZE = 1600; // تكفي لقراءة علامات الورقة، ولا تُثقل الرفع من الهاتف
 const drafts = new Map(); // ما لم يُحفظ بعد يبقى إن خرج المشرف من الورقة ورجع
-
-const shiftWeek = (week, n) => format(dateOfWeekDay(week, n * 7), 'yyyy-MM-dd');
-const saturdayOf = (ymd) => { const d = parseISO(ymd); return format(dateOfWeekDay(ymd, -((d.getDay() + 1) % 7)), 'yyyy-MM-dd'); };
-const weekName = (week) => ({ [getCurrentWeekStart()]: 'هذا الأسبوع', [shiftWeek(getCurrentWeekStart(), -1)]: 'الأسبوع الماضي' })[week];
-// يوم السبت تُجمع أوراق الأسبوع الذي انتهى أمس
-const firstWeek = () => { const now = getCurrentWeekStart(); return todayIndex(now) === 0 ? shiftWeek(now, -1) : now; };
-
-const squareButton = 'w-12 h-12 rounded-xl border border-border bg-card text-foreground flex items-center justify-center shrink-0 active:bg-muted disabled:opacity-30';
-
-// الأسبوع: سهمان، والنقر على التاريخ يفتح تقويم الهاتف لأسبوع بعيد
-const WeekBar = ({ week, onWeek }) => {
-  const now = getCurrentWeekStart();
-  const name = weekName(week);
-  return (
-    <div className="flex items-center gap-2">
-      <button type="button" className={squareButton} onClick={() => onWeek(shiftWeek(week, -1))} aria-label="الأسبوع السابق" data-testid="week-prev"><ChevronRight className="w-5 h-5" /></button>
-      <span className="relative flex-1 min-w-0 h-12 rounded-xl border border-border bg-card text-foreground flex items-center justify-center gap-2" data-testid="week-text">
-        <CalendarDays className="w-5 h-5 text-brand shrink-0" />
-        <span className="min-w-0 leading-5 text-center">
-          <b className="block text-sm truncate">{name || fullWeekText(week)}</b>
-          {name && <span className="block text-xs text-muted-foreground">{weekText(week)}</span>}
-        </span>
-        <input type="date" aria-label="اختر يومًا من الأسبوع" value={week} max={weekEndOf(now)} data-testid="week-date"
-          onChange={(e) => { if (e.target.value && saturdayOf(e.target.value) <= now) onWeek(saturdayOf(e.target.value)); }}
-          onClick={(e) => { if (window.matchMedia('(pointer: fine)').matches) e.currentTarget.showPicker?.(); }}
-          className="absolute inset-0 w-full h-full opacity-0" />
-      </span>
-      <button type="button" className={squareButton} onClick={() => onWeek(shiftWeek(week, 1))} disabled={week >= now} aria-label="الأسبوع التالي" data-testid="week-next"><ChevronLeft className="w-5 h-5" /></button>
-    </div>
-  );
-};
 
 // قراءة الورقة من صورة: تُملأ الأعداد ليراجعها المشرف، ولا يُحفظ شيء قبل مراجعته
 const PhotoReader = ({ studentId, week, onRead }) => {
@@ -118,7 +87,7 @@ const Editor = ({ student, week, sheet, items, onSaved }) => {
   };
   const days = dailyTotals(form.daily);
   const totals = form.counts
-    ? { prayers: form.counts.prayers, sittingDays: form.counts.sitting, points: form.counts.prayers + form.counts.sitting * SITTING_POINTS_PER_DAY }
+    ? { prayers: form.counts.prayers, sittingDays: form.counts.sitting, points: sheetPoints(form.counts.prayers, form.counts.sitting) }
     : days;
   const points = totals.points + customPoints(items, form.custom);
   const counted = isCounted(sheet);

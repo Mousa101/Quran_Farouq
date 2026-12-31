@@ -2,12 +2,14 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
+import { useIsPhone } from '../hooks/useIsPhone';
+import SupervisionPhone from '../components/mobile/SupervisionPhone';
 import { FolderOpen, Trophy, Star, BookOpen, ChevronLeft, Eye } from 'lucide-react';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 // ملف الإشراف الفني: يجمع ثلاثة ملفات — المسابقة السنوية، الحافظ الصغير، التلاوة والتجويد
-const TechnicalSupervision = () => {
+const TechnicalSupervisionDesktop = () => {
   const { isDark } = useTheme();
   const [summary, setSummary] = useState(null);
 
@@ -81,5 +83,7 @@ const TechnicalSupervision = () => {
     </div>
   );
 };
+
+const TechnicalSupervision = () => (useIsPhone() ? <SupervisionPhone /> : <TechnicalSupervisionDesktop />);
 
 export default TechnicalSupervision;
